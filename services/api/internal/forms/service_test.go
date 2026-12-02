@@ -78,7 +78,7 @@ func TestServiceCreateRejectsInvalidInput(t *testing.T) {
 			name: "minimum amount below allowed range",
 			request: CreateFormRequest{
 				Name: "Contact form", Domain: "example.com",
-				AmountSats: 100, MinAmountSats: -1,
+				AmountSats: 100, MinAmountSats: int64Ptr(-1),
 			},
 			wantErr: ErrInvalidMinAmount,
 		},
@@ -86,7 +86,7 @@ func TestServiceCreateRejectsInvalidInput(t *testing.T) {
 			name: "minimum amount above allowed range",
 			request: CreateFormRequest{
 				Name: "Contact form", Domain: "example.com",
-				AmountSats: 100, MinAmountSats: 10001,
+				AmountSats: 100, MinAmountSats: int64Ptr(10001),
 			},
 			wantErr: ErrInvalidMinAmount,
 		},
@@ -117,7 +117,7 @@ func TestServiceUpdate(t *testing.T) {
 
 	updated, err := service.Update(ctx, "owner-a", created.ID, UpdateFormRequest{
 		Name: "  Updated  ", Domain: "  updated.example.com  ",
-		AmountSats: 250, MinAmountSats: 25,
+		AmountSats: 250, MinAmountSats: int64Ptr(25),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -169,4 +169,8 @@ func TestServiceDelete(t *testing.T) {
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("got error %v; want ErrNotFound", err)
 	}
+}
+
+func int64Ptr(value int64) *int64 {
+	return &value
 }
