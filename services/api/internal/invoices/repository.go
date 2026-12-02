@@ -44,7 +44,7 @@ func (r *Repository) MarkPaid(ctx context.Context, invoiceID string, preimage *s
 
 	paidAt := time.Now().UTC()
 
-	result, err := tx.Exec(`
+	result, err := tx.ExecContext(ctx, `
 		UPDATE invoices
 		SET status = 'paid', paid_at = ?, preimage = COALESCE(?, preimage)
 		WHERE id = ? AND status != 'paid'
@@ -60,7 +60,8 @@ func (r *Repository) MarkPaid(ctx context.Context, invoiceID string, preimage *s
 
 	if affected == 0 {
 		var exists int
-		err = tx.QueryRow(
+		err = tx.QueryRowContext(
+			ctx,
 			"SELECT 1 FROM invoices WHERE id = ?",
 			invoiceID,
 		).Scan(&exists)
@@ -73,7 +74,7 @@ func (r *Repository) MarkPaid(ctx context.Context, invoiceID string, preimage *s
 	var amountSats int64
 	var messageID, formID string
 
-	err = tx.QueryRow(`
+	err = tx.QueryRowContext(ctx, `
 		SELECT i.amount_sats, m.id, m.form_id
 		FROM invoices i
 		JOIN messages m ON m.id = i.message_id
@@ -83,7 +84,7 @@ func (r *Repository) MarkPaid(ctx context.Context, invoiceID string, preimage *s
 		return fmt.Errorf("invoice or message not found: %w", err)
 	}
 
-	_, err = tx.Exec(
+	_, err = tx.ExecContext(ctx,
 		"UPDATE messages SET status = 'paid', paid_at = ? WHERE id = ?",
 		paidAt,
 		messageID,
@@ -92,13 +93,21 @@ func (r *Repository) MarkPaid(ctx context.Context, invoiceID string, preimage *s
 		return err
 	}
 
-	_, err = tx.Exec(
+	result, err = tx.ExecContext(ctx,
 		"UPDATE forms SET sat_balance = sat_balance + ? WHERE id = ?",
 		amountSats,
 		formID,
 	)
 	if err != nil {
 		return err
+	}
+
+	affected, err = result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return fmt.Errorf("form not found while crediting balance: %s", formID)
 	}
 
 	return tx.Commit()
