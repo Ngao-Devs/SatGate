@@ -17,12 +17,12 @@ type CreateFormRequest struct {
 	Name          string `json:"name"`
 	Domain        string `json:"domain"`
 	AmountSats    int64  `json:"amount_sats"`
-	MinAmountSats int64  `json:"min_amount_sats"`
+	MinAmountSats *int64 `json:"min_amount_sats"`
 }
 
 type UpdateFormRequest struct {
 	Name          string `json:"name"`
 	Domain        string `json:"domain"`
 	AmountSats    int64  `json:"amount_sats"`
-	MinAmountSats int64  `json:"min_amount_sats"`
+	MinAmountSats *int64 `json:"min_amount_sats"`
 }
