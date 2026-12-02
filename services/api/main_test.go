@@ -1,7 +1,10 @@
 package main
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +13,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"satgate/internal/invoices"
+	"satgate/internal/lightning"
+	"satgate/internal/webhooks"
 
 	"github.com/gin-gonic/gin"
 	"satgate/internal/forms"
@@ -85,6 +92,36 @@ func newTestAPI(t *testing.T) (*sql.DB, *gin.Engine) {
 	messageService := messages.NewService(messageRepository)
 	messageHandler := messages.NewHandler(messageService)
 
+	invoiceRepository := invoices.NewRepository(db)
+	invoiceService := invoices.NewService(invoiceRepository)
+	invoiceHandler := invoices.NewHandler(invoiceService)
+
+	const webhookSecret = "test-webhook-secret"
+
+	webhookRepository := webhooks.NewRepository(db)
+	webhookService := webhooks.NewService(
+		webhookRepository,
+		invoiceService,
+		webhookSecret,
+	)
+	webhookHandler := webhooks.NewHandler(webhookService)
+
+	state := &AppState{
+		DB:    db,
+		Forms: formService,
+		CreateLightningInvoice: func(
+			apiKey string,
+			walletID string,
+			amountSats int64,
+			memo string,
+		) (*lightning.InvoiceResult, error) {
+			return &lightning.InvoiceResult{
+				PaymentRequest: "lnbc-test-payment-request",
+				PaymentHash:    "test-payment-hash",
+			}, nil
+		},
+	}
+
 	router := gin.New()
 	protected := router.Group("/api")
 	protected.Use(middleware.Auth("", true))
@@ -93,6 +130,11 @@ func newTestAPI(t *testing.T) (*sql.DB, *gin.Engine) {
 	protected.PUT("/forms/:id", formHandler.Update)
 	protected.DELETE("/forms/:id", formHandler.Delete)
 	protected.GET("/messages", messageHandler.List)
+
+	router.POST("/api/invoices", state.createInvoice)
+	router.POST("/api/webhooks/lightning", webhookHandler.Handle)
+
+	router.GET("/api/invoices/:id", invoiceHandler.Get)
 
 	t.Cleanup(func() {
 		db.Close()
@@ -236,5 +278,151 @@ func TestOwnerOnlySeesOwnPaidMessages(t *testing.T) {
 
 	if messageList[0].FormID != "form-owner-a" {
 		t.Fatalf("owner A received another owner's message: %+v", messageList[0])
+	}
+}
+
+func TestInvoicePaymentCreditsOwnerBalance(t *testing.T) {
+	db, router := newTestAPI(t)
+
+	// 1. Create an invoice through the real API handler.
+	invoiceResponse := performRequest(
+		router,
+		http.MethodPost,
+		"/api/invoices",
+		`{
+            "form_id": "form-owner-a",
+            "sender_name": "Test Sender",
+            "sender_email": "sender@example.com",
+            "body": "This is an end-to-end payment test."
+        }`,
+		"",
+	)
+
+	if invoiceResponse.Code != http.StatusOK {
+		t.Fatalf(
+			"expected invoice creation to return 200, got %d: %s",
+			invoiceResponse.Code,
+			invoiceResponse.Body.String(),
+		)
+	}
+
+	var created invoices.InvoiceResponse
+	if err := json.Unmarshal(invoiceResponse.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	if created.InvoiceID != "test-payment-hash" {
+		t.Fatalf("unexpected invoice ID: %s", created.InvoiceID)
+	}
+
+	// 2. Confirm the pending message belongs to the form owner.
+	var ownerID string
+	var messageStatus string
+
+	err := db.QueryRow(`
+        SELECT owner_id, status
+        FROM messages
+        WHERE id = ?
+    `, created.MessageID).Scan(&ownerID, &messageStatus)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if ownerID != "owner-a" {
+		t.Fatalf("expected message owner owner-a, got %s", ownerID)
+	}
+
+	if messageStatus != "pending" {
+		t.Fatalf("expected pending message, got %s", messageStatus)
+	}
+
+	// 3. Build and sign a real payment webhook payload.
+	paymentHash := "test-payment-hash"
+
+	webhookPayload, err := json.Marshal(webhooks.LightningWebhook{
+		InvoiceID:   created.InvoiceID,
+		PaymentHash: &paymentHash,
+		Status:      "paid",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mac := hmac.New(sha256.New, []byte("test-webhook-secret"))
+	mac.Write(webhookPayload)
+
+	webhookRequest := httptest.NewRequest(
+		http.MethodPost,
+		"/api/webhooks/lightning",
+		strings.NewReader(string(webhookPayload)),
+	)
+	webhookRequest.Header.Set("Content-Type", "application/json")
+	webhookRequest.Header.Set(
+		"x-satgate-signature",
+		hex.EncodeToString(mac.Sum(nil)),
+	)
+	webhookRequest.Header.Set("x-satgate-event-id", "e2e-event-1")
+
+	webhookRecorder := httptest.NewRecorder()
+	router.ServeHTTP(webhookRecorder, webhookRequest)
+
+	if webhookRecorder.Code != http.StatusOK {
+		t.Fatalf(
+			"expected webhook to return 200, got %d: %s",
+			webhookRecorder.Code,
+			webhookRecorder.Body.String(),
+		)
+	}
+
+	// 4. Confirm the message is now visible to its owner.
+	messagesResponse := performRequest(
+		router,
+		http.MethodGet,
+		"/api/messages",
+		"",
+		"mock-owner-owner-a",
+	)
+
+	if messagesResponse.Code != http.StatusOK {
+		t.Fatalf(
+			"expected messages endpoint to return 200, got %d",
+			messagesResponse.Code,
+		)
+	}
+
+	var messageList []messages.Message
+	if err := json.Unmarshal(messagesResponse.Body.Bytes(), &messageList); err != nil {
+		t.Fatal(err)
+	}
+
+	found := false
+
+	for _, message := range messageList {
+		if message.ID == created.MessageID {
+			found = true
+
+			if message.Status != "paid" {
+				t.Fatalf("expected paid message, got %s", message.Status)
+			}
+		}
+	}
+
+	if !found {
+		t.Fatal("newly paid message was not visible to its owner")
+	}
+
+	// 5. Confirm the form balance was credited exactly once.
+	var balance int64
+
+	if err := db.QueryRow(
+		"SELECT sat_balance FROM forms WHERE id = ?",
+		"form-owner-a",
+	).Scan(&balance); err != nil {
+		t.Fatal(err)
+	}
+
+	if balance != 5 {
+		t.Fatalf("expected balance of 5 sats, got %d", balance)
 	}
 }
