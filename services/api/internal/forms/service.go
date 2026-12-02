@@ -30,16 +30,17 @@ func (s *Service) List(ctx context.Context, ownerID string) ([]Form, error) {
 
 func (s *Service) Create(ctx context.Context, ownerID string, request CreateFormRequest) (*Form, error) {
 	form := Form{
-		ID:            uuid.NewString(),
-		Name:          strings.TrimSpace(request.Name),
-		Domain:        strings.TrimSpace(request.Domain),
-		AmountSats:    request.AmountSats,
-		MinAmountSats: request.MinAmountSats,
-		CreatedAt:     time.Now().UTC(),
+		ID:         uuid.NewString(),
+		Name:       strings.TrimSpace(request.Name),
+		Domain:     strings.TrimSpace(request.Domain),
+		AmountSats: request.AmountSats,
+		CreatedAt:  time.Now().UTC(),
 	}
 
-	if form.MinAmountSats == 0 {
+	if request.MinAmountSats == nil {
 		form.MinAmountSats = 5
+	} else {
+		form.MinAmountSats = *request.MinAmountSats
 	}
 
 	if err := validateForm(form.Name, form.Domain, form.AmountSats, form.MinAmountSats); err != nil {
@@ -54,16 +55,21 @@ func (s *Service) Create(ctx context.Context, ownerID string, request CreateForm
 }
 
 func (s *Service) Update(ctx context.Context, ownerID, id string, request UpdateFormRequest) (*Form, error) {
+	existing, err := s.repository.GetByIDAndOwner(ctx, id, ownerID)
+	if err != nil {
+		return nil, err
+	}
+
 	form := Form{
 		ID:            id,
 		Name:          strings.TrimSpace(request.Name),
 		Domain:        strings.TrimSpace(request.Domain),
 		AmountSats:    request.AmountSats,
-		MinAmountSats: request.MinAmountSats,
+		MinAmountSats: existing.MinAmountSats,
 	}
 
-	if form.MinAmountSats == 0 {
-		form.MinAmountSats = 5
+	if request.MinAmountSats != nil {
+		form.MinAmountSats = *request.MinAmountSats
 	}
 
 	if err := validateForm(form.Name, form.Domain, form.AmountSats, form.MinAmountSats); err != nil {
@@ -96,6 +102,9 @@ func validateForm(name, domain string, amountSats, minAmountSats int64) error {
 		return ErrInvalidAmount
 	}
 	if minAmountSats < 1 || minAmountSats > 10000 {
+		return ErrInvalidMinAmount
+	}
+	if minAmountSats > amountSats {
 		return ErrInvalidMinAmount
 	}
 	return nil
