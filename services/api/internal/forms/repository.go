@@ -81,6 +81,7 @@ func (r *Repository) Create(ctx context.Context, ownerID string, form Form) erro
 
 func (r *Repository) GetByID(ctx context.Context, id string) (*Form, error) {
 	var form Form
+	var ownerID sql.NullString
 
 	err := r.db.QueryRowContext(ctx, `
 		SELECT id, owner_id, name, domain, amount_sats, sat_balance, min_amount_sats, created_at
@@ -88,7 +89,7 @@ func (r *Repository) GetByID(ctx context.Context, id string) (*Form, error) {
 		WHERE id = ?
 	`, id).Scan(
 		&form.ID,
-                &form.OwnerID,
+		&form.OwnerID,
 		&form.Name,
 		&form.Domain,
 		&form.AmountSats,
@@ -101,6 +102,10 @@ func (r *Repository) GetByID(ctx context.Context, id string) (*Form, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get form: %w", err)
+	}
+
+	if ownerID.Valid {
+		form.OwnerID = ownerID.String
 	}
 
 	return &form, nil
