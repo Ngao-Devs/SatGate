@@ -139,7 +139,7 @@ func TestProcessMarksInvoicePaid(t *testing.T) {
 }
 
 func TestProcessDuplicateEvent(t *testing.T) {
-	_, service := newTestWebhookService(t)
+	db, service := newTestWebhookService(t)
 
 	body := webhookBody(t, "hash-123")
 	headers := signedHeaders(body, "event-1")
@@ -155,6 +155,18 @@ func TestProcessDuplicateEvent(t *testing.T) {
 
 	if response.Status != "paid" {
 		t.Fatalf("expected paid status, got %s", response.Status)
+	}
+
+	var balance int64
+	if err := db.QueryRow(
+		"SELECT sat_balance FROM forms WHERE id = ?",
+		"form-1",
+	).Scan(&balance); err != nil {
+		t.Fatal(err)
+	}
+
+	if balance != 25 {
+		t.Fatalf("expected balance to be credited exactly once (25 sats), got %d", balance)
 	}
 }
 
