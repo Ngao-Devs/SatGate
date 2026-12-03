@@ -69,3 +69,15 @@ iframe {
 .delay-200 {
   animation-delay: 0.2s;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-bounce-custom {
+    animation: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+}
