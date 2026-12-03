@@ -8,15 +8,15 @@ export default function DemoPage() {
       <header className="border-b border-slate-200/80 bg-white/80 backdrop-blur-md sticky top-0 z-10">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
           <Link
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 hover:text-satBlack hover:border-slate-300"
-            href="/"
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 hover:text-satBlack hover:border-slate-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-satBlue focus-visible:ring-offset-2"
+            href="/dashboard"
           >
             <ArrowLeft size={16} aria-hidden="true" />
             Back to dashboard
           </Link>
           <div className="flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-satBlue">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+            <span className="relative flex h-2 w-2" aria-hidden="true">
+              <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
               <span className="relative inline-flex rounded-full h-2 w-2 bg-satBlue"></span>
             </span>
             Demo Environment
@@ -27,8 +27,14 @@ export default function DemoPage() {
       {/* Hero Section */}
       <section className="relative overflow-hidden bg-gradient-to-br from-slate-950 via-[#0b0f14] to-slate-900 text-white">
         {/* Subtle decorative glow */}
-        <div className="absolute -left-1/4 -top-1/4 h-[500px] w-[500px] rounded-full bg-blue-500/10 blur-[100px] pointer-events-none" />
-        <div className="absolute -right-1/4 -bottom-1/4 h-[500px] w-[500px] rounded-full bg-blue-500/10 blur-[100px] pointer-events-none" />
+        <div
+          aria-hidden="true"
+          className="absolute -left-1/4 -top-1/4 h-[500px] w-[500px] rounded-full bg-blue-500/10 blur-[100px] pointer-events-none"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute -right-1/4 -bottom-1/4 h-[500px] w-[500px] rounded-full bg-blue-500/10 blur-[100px] pointer-events-none"
+        />
 
         <div className="relative mx-auto grid w-full max-w-7xl gap-12 lg:gap-16 px-6 py-16 sm:py-24 lg:grid-cols-[1fr_450px]">
           <div className="flex flex-col justify-center">
@@ -49,21 +55,21 @@ export default function DemoPage() {
               <p className="text-xs font-bold uppercase tracking-wider text-blue-400">Services</p>
               <ul className="mt-6 space-y-4 text-sm leading-6 text-slate-300">
                 <li className="flex items-center gap-2.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-blue-400" />
                   Landing pages for new products
                 </li>
                 <li className="flex items-center gap-2.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-blue-400" />
                   Responsive portfolio sites
                 </li>
                 <li className="flex items-center gap-2.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-blue-400" />
                   Conversion-focused redesigns
                 </li>
               </ul>
             </div>
             <a
-              className="mt-8 inline-flex items-center justify-center gap-2 rounded-xl bg-satBlue px-5 py-3.5 text-sm font-semibold text-white transition hover:bg-blue-700 shadow-lg shadow-satBlue/25 hover:shadow-satBlue/35"
+              className="mt-8 inline-flex items-center justify-center gap-2 rounded-xl bg-satBlue px-5 py-3.5 text-sm font-semibold text-white transition hover:bg-blue-700 shadow-lg shadow-satBlue/25 hover:shadow-satBlue/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
               href="#contact"
             >
               <ExternalLink size={16} aria-hidden="true" />
@@ -113,7 +119,7 @@ export default function DemoPage() {
 function Fact({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-xl border border-slate-200/60 bg-white p-5 transition duration-200 hover:border-slate-300 hover:shadow-sm">
-      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">{label}</p>
+      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{label}</p>
       <p className="brand-font mt-2 text-lg font-bold text-satBlack">{value}</p>
     </div>
   );

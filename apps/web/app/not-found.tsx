@@ -4,7 +4,7 @@ import { ArrowLeft, Ghost } from "lucide-react";
 export default function NotFound() {
   return (
     <main className="flex min-h-screen flex-col items-center justify-center bg-[#f8fafc] px-6 text-center text-satBlack">
-      <div className="relative">
+      <div className="relative" aria-hidden="true">
         <div className="absolute -inset-8 rounded-full bg-blue-50 opacity-50 blur-2xl" />
         <Ghost className="relative text-satBlue" size={80} />
       </div>
@@ -15,9 +15,9 @@ export default function NotFound() {
       </p>
       <Link
         href="/"
-        className="mt-10 inline-flex h-11 items-center justify-center gap-2 rounded-md bg-satBlack px-6 text-sm font-semibold text-white transition hover:bg-black"
+        className="mt-10 inline-flex h-11 items-center justify-center gap-2 rounded-md bg-satBlack px-6 text-sm font-semibold text-white transition hover:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-satBlue focus-visible:ring-offset-2"
       >
-        <ArrowLeft size={18} />
+        <ArrowLeft size={18} aria-hidden="true" />
         Back to safety
       </Link>
     </main>

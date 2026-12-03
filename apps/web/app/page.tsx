@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { ArrowRight, ShieldCheck, Zap, Mail } from "lucide-react";
-import { PrimaryButton } from "@/components/PrimaryButton";
 
 export default function LandingPage() {
   return (
@@ -10,36 +9,46 @@ export default function LandingPage() {
           {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
           <a
             href="/"
-            className="brand-font text-3xl font-extrabold tracking-tight text-satBlack hover:text-satBlue transition"
+            className="brand-font text-3xl font-extrabold tracking-tight text-satBlack hover:text-satBlue transition rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-satBlue focus-visible:ring-offset-2"
           >
             SatGo
           </a>
         </div>
-        <nav className="hidden md:block">
+        <nav aria-label="Main navigation" className="hidden md:block">
           <ul className="brand-font flex gap-8 text-lg font-bold">
             <li>
-              <a href="#features" className="hover:text-satBlue transition">
+              <a
+                href="#features"
+                className="hover:text-satBlue transition rounded-md px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-satBlue focus-visible:ring-offset-2"
+              >
                 Features
               </a>
             </li>
             <li>
-              <a href="#how-it-works" className="hover:text-satBlue transition">
+              <a
+                href="#how-it-works"
+                className="hover:text-satBlue transition rounded-md px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-satBlue focus-visible:ring-offset-2"
+              >
                 How it works
               </a>
             </li>
             <li>
-              <Link href="/demo" className="hover:text-satBlue transition">
+              <Link
+                href="/demo"
+                className="hover:text-satBlue transition rounded-md px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-satBlue focus-visible:ring-offset-2"
+              >
                 Demo
               </Link>
             </li>
           </ul>
         </nav>
         <div className="flex items-center gap-4">
-          <Link href="/dashboard">
-            <PrimaryButton className="brand-font">
-              Get Started
-              <ArrowRight size={16} />
-            </PrimaryButton>
+          <Link
+            href="/dashboard"
+            className="brand-font inline-flex h-11 items-center justify-center gap-2 rounded-md bg-satBlue px-4 text-sm font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-satBlue focus-visible:ring-offset-2"
+          >
+            Get Started
+            <ArrowRight size={16} aria-hidden="true" />
           </Link>
         </div>
       </header>
@@ -48,20 +57,23 @@ export default function LandingPage() {
         {/* Hero Section */}
         <section className="relative overflow-hidden py-24 sm:py-32 lg:py-40">
           {/* Antigravity-inspired background */}
-          <div className="absolute inset-0 -z-10 h-full w-full bg-[linear-gradient(to_right,#e2e8f0_1px,transparent_1px),linear-gradient(to_bottom,#e2e8f0_1px,transparent_1px)] bg-[size:4rem_4rem] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_0%,#000_70%,transparent_100%)] opacity-70">
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 -z-10 h-full w-full bg-[linear-gradient(to_right,#e2e8f0_1px,transparent_1px),linear-gradient(to_bottom,#e2e8f0_1px,transparent_1px)] bg-[size:4rem_4rem] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_0%,#000_70%,transparent_100%)] opacity-70"
+          >
             {/* Floating gradient blobs */}
-            <div className="absolute -top-40 -right-40 h-[600px] w-[600px] rounded-full bg-blue-500/10 blur-[130px] md:animate-pulse duration-5000" />
-            <div className="absolute top-1/4 left-1/4 h-[400px] w-[400px] rounded-full bg-indigo-500/10 blur-[110px] md:animate-pulse duration-7000" />
+            <div className="absolute -top-40 -right-40 h-[600px] w-[600px] rounded-full bg-blue-500/10 blur-[130px] md:motion-safe:animate-pulse duration-5000" />
+            <div className="absolute top-1/4 left-1/4 h-[400px] w-[400px] rounded-full bg-indigo-500/10 blur-[110px] md:motion-safe:animate-pulse duration-7000" />
           </div>
 
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 text-center">
             <h1 className="brand-font text-5xl font-extrabold tracking-tight sm:text-7xl leading-[1.2] sm:leading-[1.1]">
               Stop{" "}
-              <span className="inline-block md:animate-bounce-custom underline decoration-[8px] decoration-satRed/80 underline-offset-[10px]">
+              <span className="inline-block md:motion-safe:animate-bounce-custom underline decoration-[8px] decoration-satRed/80 underline-offset-[10px]">
                 spam
               </span>{" "}
               with{" "}
-              <span className="inline-block md:animate-bounce-custom delay-200 text-satBlue underline decoration-[8px] decoration-satBlue/80 underline-offset-[10px]">
+              <span className="inline-block md:motion-safe:animate-bounce-custom delay-200 text-satBlue underline decoration-[8px] decoration-satBlue/80 underline-offset-[10px]">
                 Sats
               </span>
               .
@@ -71,15 +83,16 @@ export default function LandingPage() {
               but automated spammers will find it prohibitively expensive.
             </p>
             <div className="mt-12 flex items-center justify-center gap-x-6">
-              <Link href="/dashboard">
-                <PrimaryButton className="h-14 px-8 text-lg rounded-xl shadow-lg shadow-satBlue/15 hover:shadow-satBlue/25 transition">
-                  Protect your inbox
-                  <ArrowRight size={20} />
-                </PrimaryButton>
+              <Link
+                href="/dashboard"
+                className="inline-flex h-14 items-center justify-center gap-2 rounded-xl bg-satBlue px-8 text-lg font-semibold text-white shadow-lg shadow-satBlue/15 transition hover:bg-blue-700 hover:shadow-satBlue/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-satBlue focus-visible:ring-offset-2"
+              >
+                Protect your inbox
+                <ArrowRight size={20} aria-hidden="true" />
               </Link>
               <Link
                 href="/demo"
-                className="text-sm font-bold leading-6 text-satBlack hover:text-satBlue transition flex items-center gap-1.5"
+                className="text-sm font-bold leading-6 text-satBlack hover:text-satBlue transition flex items-center gap-1.5 rounded-md px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-satBlue focus-visible:ring-offset-2"
               >
                 Live demo <span aria-hidden="true">→</span>
               </Link>
@@ -102,17 +115,17 @@ export default function LandingPage() {
             <div className="mx-auto mt-16 max-w-7xl sm:mt-20 lg:mt-24">
               <dl className="grid max-w-xl grid-cols-1 gap-x-8 gap-y-10 lg:max-w-none lg:grid-cols-3">
                 <Feature
-                  icon={<ShieldCheck className="text-satBlue" size={24} />}
+                  icon={<ShieldCheck className="text-satBlue" size={24} aria-hidden="true" />}
                   title="Proof of Intent"
                   description="A paid message is a verified message. Require an economic commitment before anyone reaches your inbox."
                 />
                 <Feature
-                  icon={<Zap className="text-satBlue" size={24} />}
+                  icon={<Zap className="text-satBlue" size={24} aria-hidden="true" />}
                   title="Lightning Fast"
                   description="Powered by the Bitcoin Lightning Network. Payments are instant, global, and have near-zero fees."
                 />
                 <Feature
-                  icon={<Mail className="text-satBlue" size={24} />}
+                  icon={<Mail className="text-satBlue" size={24} aria-hidden="true" />}
                   title="Easy Integration"
                   description="Drop our iframe widget into any site—WordPress, Webflow, or custom React apps—in seconds."
                 />
@@ -147,7 +160,10 @@ export default function LandingPage() {
                   />
                 </div>
               </div>
-              <div className="rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl">
+              <div
+                aria-hidden="true"
+                className="rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl"
+              >
                 <div className="overflow-hidden rounded-xl border border-slate-100 bg-slate-50 p-4">
                   {/* Mock Dashboard UI */}
                   <div className="flex flex-col gap-4">
