@@ -21,13 +21,20 @@ func newTestInvoiceRepository(t *testing.T) (*sql.DB, *Repository) {
 	_, err = db.Exec(`
 		CREATE TABLE forms (
 			id TEXT PRIMARY KEY,
+			owner_id TEXT,
 			sat_balance INTEGER NOT NULL DEFAULT 0
 		);
 
 		CREATE TABLE messages (
 			id TEXT PRIMARY KEY,
 			form_id TEXT NOT NULL,
+			owner_id TEXT,
+			sender_name TEXT NOT NULL DEFAULT '',
+			sender_email TEXT NOT NULL DEFAULT '',
+			body TEXT NOT NULL DEFAULT '',
 			status TEXT NOT NULL,
+			payment_hash TEXT,
+			created_at DATETIME,
 			paid_at DATETIME
 		);
 
@@ -35,16 +42,20 @@ func newTestInvoiceRepository(t *testing.T) (*sql.DB, *Repository) {
 			id TEXT PRIMARY KEY,
 			message_id TEXT NOT NULL,
 			amount_sats INTEGER NOT NULL,
+			payment_request TEXT NOT NULL DEFAULT '',
+			payment_hash TEXT,
 			status TEXT NOT NULL,
 			preimage TEXT,
-			paid_at DATETIME
+			created_at DATETIME,
+			paid_at DATETIME,
+			expires_at DATETIME
 		);
 
-		INSERT INTO forms (id, sat_balance) VALUES ('form-1', 0);
-		INSERT INTO messages (id, form_id, status)
-		VALUES ('message-1', 'form-1', 'pending');
-		INSERT INTO invoices (id, message_id, amount_sats, status)
-		VALUES ('invoice-1', 'message-1', 25, 'pending');
+		INSERT INTO forms (id, owner_id, sat_balance) VALUES ('form-1', 'owner-1', 0);
+		INSERT INTO messages (id, form_id, owner_id, sender_name, sender_email, body, status, created_at)
+		VALUES ('message-1', 'form-1', 'owner-1', 'Alice', 'alice@example.com', 'Hello world message', 'pending', CURRENT_TIMESTAMP);
+		INSERT INTO invoices (id, message_id, amount_sats, payment_request, payment_hash, status, created_at, expires_at)
+		VALUES ('invoice-1', 'message-1', 25, 'lnbc25test', 'hash-existing', 'pending', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 	`)
 	if err != nil {
 		db.Close()
@@ -56,6 +67,107 @@ func newTestInvoiceRepository(t *testing.T) (*sql.DB, *Repository) {
 	})
 
 	return db, NewRepository(db)
+}
+
+func TestCreateWithMessagePersistsAtomically(t *testing.T) {
+	db, repository := newTestInvoiceRepository(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	expiresAt := now.Add(24 * time.Hour)
+
+	err := repository.CreateWithMessage(
+		ctx,
+		PendingMessageRecord{
+			ID:          "msg-tx-1",
+			OwnerID:     "owner-1",
+			FormID:      "form-1",
+			SenderName:  "Bob",
+			SenderEmail: "bob@example.com",
+			Body:        "Transactional persistence test body.",
+			PaymentHash: "hash-tx-1",
+			CreatedAt:   now,
+		},
+		InvoiceRecord{
+			ID:             "hash-tx-1",
+			MessageID:      "msg-tx-1",
+			AmountSats:     100,
+			PaymentRequest: "lnbc100test",
+			PaymentHash:    "hash-tx-1",
+			CreatedAt:      now,
+			ExpiresAt:      expiresAt,
+		},
+	)
+	if err != nil {
+		t.Fatalf("CreateWithMessage failed: %v", err)
+	}
+
+	var msgOwner, msgStatus, msgHash string
+	if err := db.QueryRow(
+		"SELECT owner_id, status, payment_hash FROM messages WHERE id = ?",
+		"msg-tx-1",
+	).Scan(&msgOwner, &msgStatus, &msgHash); err != nil {
+		t.Fatalf("query persisted message: %v", err)
+	}
+	if msgOwner != "owner-1" || msgStatus != "pending" || msgHash != "hash-tx-1" {
+		t.Fatalf("unexpected message row: owner=%s status=%s hash=%s", msgOwner, msgStatus, msgHash)
+	}
+
+	var invMessageID, invRequest, invHash, invStatus string
+	var invAmount int64
+	if err := db.QueryRow(
+		"SELECT message_id, amount_sats, payment_request, payment_hash, status FROM invoices WHERE id = ?",
+		"hash-tx-1",
+	).Scan(&invMessageID, &invAmount, &invRequest, &invHash, &invStatus); err != nil {
+		t.Fatalf("query persisted invoice: %v", err)
+	}
+	if invMessageID != "msg-tx-1" || invAmount != 100 || invRequest != "lnbc100test" || invHash != "hash-tx-1" || invStatus != "pending" {
+		t.Fatalf("unexpected invoice row: msg=%s amount=%d req=%s hash=%s status=%s",
+			invMessageID, invAmount, invRequest, invHash, invStatus)
+	}
+}
+
+func TestCreateWithMessageRollsBackOnInvoiceFailure(t *testing.T) {
+	db, repository := newTestInvoiceRepository(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	// Reuse existing invoice ID 'invoice-1' so the second INSERT fails its PRIMARY KEY constraint.
+	err := repository.CreateWithMessage(
+		ctx,
+		PendingMessageRecord{
+			ID:          "msg-rollback-1",
+			OwnerID:     "owner-1",
+			FormID:      "form-1",
+			SenderName:  "Bob",
+			SenderEmail: "bob@example.com",
+			Body:        "This message must be rolled back.",
+			PaymentHash: "invoice-1",
+			CreatedAt:   now,
+		},
+		InvoiceRecord{
+			ID:             "invoice-1",
+			MessageID:      "msg-rollback-1",
+			AmountSats:     100,
+			PaymentRequest: "lnbc100dup",
+			PaymentHash:    "invoice-1",
+			CreatedAt:      now,
+			ExpiresAt:      now.Add(24 * time.Hour),
+		},
+	)
+	if err == nil {
+		t.Fatal("expected CreateWithMessage to fail on duplicate invoice ID")
+	}
+
+	var count int
+	if err := db.QueryRow(
+		"SELECT COUNT(*) FROM messages WHERE id = ?",
+		"msg-rollback-1",
+	).Scan(&count); err != nil {
+		t.Fatalf("query rolled-back message: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("expected message insert to be rolled back, found %d row(s)", count)
+	}
 }
 
 func TestGetStatus(t *testing.T) {

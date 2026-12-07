@@ -22,6 +22,7 @@ export type InvoiceResponse = {
   invoice_id: string;
   message_id: string;
   payment_request: string;
+  payment_hash?: string;
   amount_sats: number;
   status: string;
   expires_at: string;
