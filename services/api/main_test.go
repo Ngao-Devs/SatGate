@@ -83,9 +83,7 @@ func newTestAPI(t *testing.T) (*sql.DB, *gin.Engine) {
 		}
 	}
 
-	blinkCalls := 0
 	blinkServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		blinkCalls++
 		if r.Header.Get("X-API-KEY") != "test-blink-api-key" {
 			t.Fatalf("unexpected Blink X-API-KEY: %s", r.Header.Get("X-API-KEY"))
 		}
@@ -104,6 +102,9 @@ func newTestAPI(t *testing.T) (*sql.DB, *gin.Engine) {
 		}
 		if payload.Variables.Input.WalletID != "test-blink-wallet-id" {
 			t.Fatalf("unexpected walletId: %s", payload.Variables.Input.WalletID)
+		}
+		if payload.Variables.Input.Amount != 5 {
+			t.Fatalf("unexpected Blink amount: %d", payload.Variables.Input.Amount)
 		}
 
 		w.Header().Set("Content-Type", "application/json")
