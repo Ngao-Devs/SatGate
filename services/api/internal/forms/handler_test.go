@@ -26,6 +26,7 @@ func newTestHandler(t *testing.T) (*gin.Engine, *Service) {
 	router.Use(middleware.Auth("", true))
 
 	router.GET("/forms", handler.List)
+	router.GET("/forms/:id", handler.Get)
 	router.POST("/forms", handler.Create)
 	router.PUT("/forms/:id", handler.Update)
 	router.DELETE("/forms/:id", handler.Delete)
@@ -138,12 +139,85 @@ func TestHandlerCreateFormValidation(t *testing.T) {
 }
 
 func TestHandlerRequiresAuthentication(t *testing.T) {
-	router, _ := newTestHandler(t)
+	router, service := newTestHandler(t)
+	form := createHandlerTestForm(t, service, "owner-a")
 
-	response := sendRequest(router, http.MethodGet, "/forms", "", "")
+	requests := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/forms", ""},
+		{http.MethodGet, "/forms/" + form.ID, ""},
+		{http.MethodPost, "/forms", `{"name":"Test","domain":"example.com","amount_sats":100}`},
+		{http.MethodPut, "/forms/" + form.ID, `{"name":"Test","domain":"example.com","amount_sats":100}`},
+		{http.MethodDelete, "/forms/" + form.ID, ""},
+	}
 
-	if response.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d; want %d", response.Code, http.StatusUnauthorized)
+	for _, req := range requests {
+		response := sendRequest(router, req.method, req.path, "", req.body)
+		if response.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s status = %d; want %d", req.method, req.path, response.Code, http.StatusUnauthorized)
+		}
+	}
+}
+
+func TestHandlerGetFormIsOwnerScoped(t *testing.T) {
+	router, service := newTestHandler(t)
+	form := createHandlerTestForm(t, service, "owner-a")
+
+	ownedResponse := sendRequest(router, http.MethodGet, "/forms/"+form.ID, "mock-owner-owner-a", "")
+	if ownedResponse.Code != http.StatusOK {
+		t.Fatalf("owned GET status = %d; want %d", ownedResponse.Code, http.StatusOK)
+	}
+
+	otherResponse := sendRequest(router, http.MethodGet, "/forms/"+form.ID, "mock-owner-owner-b", "")
+	if otherResponse.Code != http.StatusNotFound {
+		t.Fatalf("other owner GET status = %d; want %d", otherResponse.Code, http.StatusNotFound)
+	}
+}
+
+func TestHandlerAmountValidation(t *testing.T) {
+	router, service := newTestHandler(t)
+	existing := createHandlerTestForm(t, service, "owner-a")
+
+	invalidPayloads := []struct {
+		name string
+		body string
+	}{
+		{"zero amount", `{"name":"Contact","domain":"example.com","amount_sats":0}`},
+		{"negative amount", `{"name":"Contact","domain":"example.com","amount_sats":-5}`},
+		{"above max amount", `{"name":"Contact","domain":"example.com","amount_sats":10001}`},
+		{"min_amount above amount", `{"name":"Contact","domain":"example.com","amount_sats":10,"min_amount_sats":20}`},
+	}
+
+	for _, tc := range invalidPayloads {
+		t.Run("create_"+tc.name, func(t *testing.T) {
+			resp := sendRequest(router, http.MethodPost, "/forms", "mock-owner-owner-a", tc.body)
+			if resp.Code != http.StatusBadRequest {
+				t.Fatalf("POST status = %d; want %d. Body: %s", resp.Code, http.StatusBadRequest, resp.Body.String())
+			}
+		})
+
+		t.Run("update_"+tc.name, func(t *testing.T) {
+			resp := sendRequest(router, http.MethodPut, "/forms/"+existing.ID, "mock-owner-owner-a", tc.body)
+			if resp.Code != http.StatusBadRequest {
+				t.Fatalf("PUT status = %d; want %d. Body: %s", resp.Code, http.StatusBadRequest, resp.Body.String())
+			}
+		})
+	}
+
+	for _, amount := range []string{"1", "10000"} {
+		resp := sendRequest(
+			router,
+			http.MethodPost,
+			"/forms",
+			"mock-owner-owner-a",
+			`{"name":"Boundary","domain":"example.com","amount_sats":`+amount+`}`,
+		)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("POST boundary amount=%s status = %d; want %d. Body: %s", amount, resp.Code, http.StatusOK, resp.Body.String())
+		}
 	}
 }
 

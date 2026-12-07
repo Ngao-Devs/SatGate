@@ -28,8 +28,13 @@ func (s *Service) List(ctx context.Context, ownerID string) ([]Form, error) {
 	return s.repository.ListByOwner(ctx, ownerID)
 }
 
+func (s *Service) Get(ctx context.Context, ownerID, id string) (*Form, error) {
+	return s.repository.GetByIDAndOwner(ctx, id, ownerID)
+}
+
 func (s *Service) Create(ctx context.Context, ownerID string, request CreateFormRequest) (*Form, error) {
 	form := Form{
+		OwnerID:    ownerID,
 		ID:         uuid.NewString(),
 		Name:       strings.TrimSpace(request.Name),
 		Domain:     strings.TrimSpace(request.Domain),
@@ -38,7 +43,11 @@ func (s *Service) Create(ctx context.Context, ownerID string, request CreateForm
 	}
 
 	if request.MinAmountSats == nil {
-		form.MinAmountSats = 5
+		if form.AmountSats >= 1 && form.AmountSats < 5 {
+			form.MinAmountSats = form.AmountSats
+		} else {
+			form.MinAmountSats = 5
+		}
 	} else {
 		form.MinAmountSats = *request.MinAmountSats
 	}
@@ -70,6 +79,8 @@ func (s *Service) Update(ctx context.Context, ownerID, id string, request Update
 
 	if request.MinAmountSats != nil {
 		form.MinAmountSats = *request.MinAmountSats
+	} else if form.AmountSats >= 1 && form.MinAmountSats > form.AmountSats {
+		form.MinAmountSats = form.AmountSats
 	}
 
 	if err := validateForm(form.Name, form.Domain, form.AmountSats, form.MinAmountSats); err != nil {
