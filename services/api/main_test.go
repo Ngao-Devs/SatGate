@@ -19,6 +19,7 @@ import (
 	"satgate/internal/webhooks"
 
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
 	"satgate/internal/forms"
 	"satgate/internal/messages"
 	"satgate/internal/middleware"
@@ -26,6 +27,13 @@ import (
 
 func newTestAPI(t *testing.T) (*sql.DB, *gin.Engine) {
 	t.Helper()
+	return newTestAPIWithAuth(t, "", true)
+}
+
+func newTestAPIWithAuth(t *testing.T, jwtSecret string, allowMockTokens bool) (*sql.DB, *gin.Engine) {
+	t.Helper()
+
+	gin.SetMode(gin.TestMode)
 
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
@@ -86,25 +94,8 @@ func newTestAPI(t *testing.T) (*sql.DB, *gin.Engine) {
 
 	formRepository := forms.NewRepository(db)
 	formService := forms.NewService(formRepository)
-	formHandler := forms.NewHandler(formService)
-
-	messageRepository := messages.NewRepository(db)
-	messageService := messages.NewService(messageRepository)
-	messageHandler := messages.NewHandler(messageService)
-
-	invoiceRepository := invoices.NewRepository(db)
-	invoiceService := invoices.NewService(invoiceRepository)
-	invoiceHandler := invoices.NewHandler(invoiceService)
 
 	const webhookSecret = "test-webhook-secret"
-
-	webhookRepository := webhooks.NewRepository(db)
-	webhookService := webhooks.NewService(
-		webhookRepository,
-		invoiceService,
-		webhookSecret,
-	)
-	webhookHandler := webhooks.NewHandler(webhookService)
 
 	state := &AppState{
 		DB:    db,
@@ -122,25 +113,31 @@ func newTestAPI(t *testing.T) (*sql.DB, *gin.Engine) {
 		},
 	}
 
-	router := gin.New()
-	protected := router.Group("/api")
-	protected.Use(middleware.Auth("", true))
-
-	protected.GET("/forms", formHandler.List)
-	protected.PUT("/forms/:id", formHandler.Update)
-	protected.DELETE("/forms/:id", formHandler.Delete)
-	protected.GET("/messages", messageHandler.List)
-
-	router.POST("/api/invoices", state.createInvoice)
-	router.POST("/api/webhooks/lightning", webhookHandler.Handle)
-
-	router.GET("/api/invoices/:id", invoiceHandler.Get)
+	router := newRouter(db, state, webhookSecret, jwtSecret, allowMockTokens)
 
 	t.Cleanup(func() {
 		db.Close()
 	})
 
 	return db, router
+}
+
+func signTestJWT(t *testing.T, secret, subject string, expiresAt time.Time) string {
+	t.Helper()
+
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, middleware.Claims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   subject,
+			ExpiresAt: jwt.NewNumericDate(expiresAt),
+		},
+	})
+
+	signed, err := token.SignedString([]byte(secret))
+	if err != nil {
+		t.Fatalf("sign test JWT: %v", err)
+	}
+
+	return signed
 }
 
 func performRequest(
@@ -424,5 +421,188 @@ func TestInvoicePaymentCreditsOwnerBalance(t *testing.T) {
 
 	if balance != 5 {
 		t.Fatalf("expected balance of 5 sats, got %d", balance)
+	}
+}
+
+func TestFormsCRUDAndOwnerScopingWithJWT(t *testing.T) {
+	const jwtSecret = "integration-jwt-secret"
+	_, router := newTestAPIWithAuth(t, jwtSecret, false)
+
+	ownerAToken := signTestJWT(t, jwtSecret, "owner-a", time.Now().Add(time.Hour))
+	ownerBToken := signTestJWT(t, jwtSecret, "owner-b", time.Now().Add(time.Hour))
+
+	// Create (POST /api/forms)
+	createResp := performRequest(
+		router,
+		http.MethodPost,
+		"/api/forms",
+		`{"name":"JWT Created Form","domain":"jwt.example.com","amount_sats":42}`,
+		ownerAToken,
+	)
+	if createResp.Code != http.StatusOK {
+		t.Fatalf("POST /api/forms status = %d; want 200. Body: %s", createResp.Code, createResp.Body.String())
+	}
+
+	var created forms.Form
+	if err := json.Unmarshal(createResp.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.ID == "" || created.Name != "JWT Created Form" || created.AmountSats != 42 {
+		t.Fatalf("unexpected created form: %+v", created)
+	}
+
+	// Read list (GET /api/forms)
+	listResp := performRequest(router, http.MethodGet, "/api/forms", "", ownerAToken)
+	if listResp.Code != http.StatusOK {
+		t.Fatalf("GET /api/forms status = %d; want 200", listResp.Code)
+	}
+
+	var ownerAForms []forms.Form
+	if err := json.Unmarshal(listResp.Body.Bytes(), &ownerAForms); err != nil {
+		t.Fatal(err)
+	}
+	foundCreated := false
+	for _, f := range ownerAForms {
+		if f.ID == "form-owner-b" {
+			t.Fatal("owner A list included owner B's form")
+		}
+		if f.ID == created.ID {
+			foundCreated = true
+		}
+	}
+	if !foundCreated {
+		t.Fatalf("created form %s missing from owner A list", created.ID)
+	}
+
+	// Read single (GET /api/forms/:id) - owner allowed, other owner rejected
+	getResp := performRequest(router, http.MethodGet, "/api/forms/"+created.ID, "", ownerAToken)
+	if getResp.Code != http.StatusOK {
+		t.Fatalf("GET /api/forms/%s status = %d; want 200", created.ID, getResp.Code)
+	}
+
+	otherGetResp := performRequest(router, http.MethodGet, "/api/forms/"+created.ID, "", ownerBToken)
+	if otherGetResp.Code != http.StatusNotFound {
+		t.Fatalf("owner B GET /api/forms/%s status = %d; want 404", created.ID, otherGetResp.Code)
+	}
+
+	// Update (PUT /api/forms/:id) - other owner rejected, owner allowed
+	otherUpdateResp := performRequest(
+		router,
+		http.MethodPut,
+		"/api/forms/"+created.ID,
+		`{"name":"Hijacked","domain":"evil.example.com","amount_sats":50}`,
+		ownerBToken,
+	)
+	if otherUpdateResp.Code != http.StatusNotFound {
+		t.Fatalf("owner B PUT /api/forms/%s status = %d; want 404", created.ID, otherUpdateResp.Code)
+	}
+
+	updateResp := performRequest(
+		router,
+		http.MethodPut,
+		"/api/forms/"+created.ID,
+		`{"name":"JWT Updated Form","domain":"updated.example.com","amount_sats":1}`,
+		ownerAToken,
+	)
+	if updateResp.Code != http.StatusOK {
+		t.Fatalf("PUT /api/forms/%s status = %d; want 200. Body: %s", created.ID, updateResp.Code, updateResp.Body.String())
+	}
+
+	var updated forms.Form
+	if err := json.Unmarshal(updateResp.Body.Bytes(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Name != "JWT Updated Form" || updated.AmountSats != 1 {
+		t.Fatalf("unexpected updated form: %+v", updated)
+	}
+
+	// Delete (DELETE /api/forms/:id) - other owner rejected, owner allowed
+	otherDeleteResp := performRequest(router, http.MethodDelete, "/api/forms/"+created.ID, "", ownerBToken)
+	if otherDeleteResp.Code != http.StatusNotFound {
+		t.Fatalf("owner B DELETE /api/forms/%s status = %d; want 404", created.ID, otherDeleteResp.Code)
+	}
+
+	deleteResp := performRequest(router, http.MethodDelete, "/api/forms/"+created.ID, "", ownerAToken)
+	if deleteResp.Code != http.StatusNoContent {
+		t.Fatalf("DELETE /api/forms/%s status = %d; want 204", created.ID, deleteResp.Code)
+	}
+
+	afterDeleteResp := performRequest(router, http.MethodGet, "/api/forms/"+created.ID, "", ownerAToken)
+	if afterDeleteResp.Code != http.StatusNotFound {
+		t.Fatalf("GET after delete status = %d; want 404", afterDeleteResp.Code)
+	}
+}
+
+func TestFormsRejectsUnauthenticatedAndInvalidJWT(t *testing.T) {
+	const jwtSecret = "integration-jwt-secret"
+	_, router := newTestAPIWithAuth(t, jwtSecret, false)
+
+	expiredToken := signTestJWT(t, jwtSecret, "owner-a", time.Now().Add(-time.Hour))
+	wrongSecretToken := signTestJWT(t, "wrong-secret", "owner-a", time.Now().Add(time.Hour))
+
+	tokens := []struct {
+		name  string
+		token string
+	}{
+		{"missing", ""},
+		{"malformed", "not-a-jwt"},
+		{"expired", expiredToken},
+		{"wrong_secret", wrongSecretToken},
+		{"mock_in_production", "mock-owner-owner-a"},
+	}
+
+	endpoints := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/api/forms", ""},
+		{http.MethodGet, "/api/forms/form-owner-a", ""},
+		{http.MethodPost, "/api/forms", `{"name":"Test","domain":"example.com","amount_sats":10}`},
+		{http.MethodPut, "/api/forms/form-owner-a", `{"name":"Test","domain":"example.com","amount_sats":10}`},
+		{http.MethodDelete, "/api/forms/form-owner-a", ""},
+	}
+
+	for _, tok := range tokens {
+		for _, ep := range endpoints {
+			resp := performRequest(router, ep.method, ep.path, ep.body, tok.token)
+			if resp.Code != http.StatusUnauthorized {
+				t.Fatalf("%s %s with %s token status = %d; want 401", ep.method, ep.path, tok.name, resp.Code)
+			}
+		}
+	}
+}
+
+func TestFormsAmountSatsValidation(t *testing.T) {
+	const jwtSecret = "integration-jwt-secret"
+	_, router := newTestAPIWithAuth(t, jwtSecret, false)
+	token := signTestJWT(t, jwtSecret, "owner-a", time.Now().Add(time.Hour))
+
+	for _, amount := range []string{"0", "-1", "10001"} {
+		body := `{"name":"Invalid","domain":"example.com","amount_sats":` + amount + `}`
+
+		postResp := performRequest(router, http.MethodPost, "/api/forms", body, token)
+		if postResp.Code != http.StatusBadRequest {
+			t.Fatalf("POST amount=%s status = %d; want 400. Body: %s", amount, postResp.Code, postResp.Body.String())
+		}
+
+		putResp := performRequest(router, http.MethodPut, "/api/forms/form-owner-a", body, token)
+		if putResp.Code != http.StatusBadRequest {
+			t.Fatalf("PUT amount=%s status = %d; want 400. Body: %s", amount, putResp.Code, putResp.Body.String())
+		}
+	}
+
+	for _, amount := range []string{"1", "10000"} {
+		body := `{"name":"Valid","domain":"example.com","amount_sats":` + amount + `}`
+
+		postResp := performRequest(router, http.MethodPost, "/api/forms", body, token)
+		if postResp.Code != http.StatusOK {
+			t.Fatalf("POST amount=%s status = %d; want 200. Body: %s", amount, postResp.Code, postResp.Body.String())
+		}
+
+		putResp := performRequest(router, http.MethodPut, "/api/forms/form-owner-a", body, token)
+		if putResp.Code != http.StatusOK {
+			t.Fatalf("PUT amount=%s status = %d; want 200. Body: %s", amount, putResp.Code, putResp.Body.String())
+		}
 	}
 }
