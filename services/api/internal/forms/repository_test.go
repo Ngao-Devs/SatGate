@@ -202,3 +202,39 @@ func TestRepositoryDeleteRollsBackOnFailure(t *testing.T) {
 
 	assertRelatedFixturesExist(t, repo, 1)
 }
+
+func TestRepositoryGetByIDHandlesNullOwner(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+
+	_, err = db.Exec(`
+		CREATE TABLE forms (
+			id TEXT PRIMARY KEY,
+			owner_id TEXT,
+			name TEXT NOT NULL,
+			domain TEXT NOT NULL,
+			amount_sats INTEGER NOT NULL,
+			sat_balance INTEGER NOT NULL DEFAULT 0,
+			min_amount_sats INTEGER NOT NULL DEFAULT 5,
+			created_at DATETIME NOT NULL
+		);
+		INSERT INTO forms (id, owner_id, name, domain, amount_sats, created_at)
+		VALUES ('legacy-form', NULL, 'Legacy Form', 'localhost', 5, ?);
+	`, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	repo := NewRepository(db)
+	got, err := repo.GetByID(context.Background(), "legacy-form")
+	if err != nil {
+		t.Fatalf("GetByID failed for null owner: %v", err)
+	}
+	if got.OwnerID != "" {
+		t.Fatalf("expected empty OwnerID, got %q", got.OwnerID)
+	}
+}
