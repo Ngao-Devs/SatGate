@@ -14,14 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"satgate/internal/forms"
 	"satgate/internal/invoices"
 	"satgate/internal/lightning"
+	"satgate/internal/messages"
 	"satgate/internal/webhooks"
 
 	"github.com/gin-gonic/gin"
-	"satgate/internal/forms"
-	"satgate/internal/messages"
-	"satgate/internal/middleware"
 )
 
 func newTestAPI(t *testing.T) (*sql.DB, *gin.Engine) {
@@ -84,59 +83,57 @@ func newTestAPI(t *testing.T) (*sql.DB, *gin.Engine) {
 		}
 	}
 
-	formRepository := forms.NewRepository(db)
-	formService := forms.NewService(formRepository)
-	formHandler := forms.NewHandler(formService)
+	blinkCalls := 0
+	blinkServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		blinkCalls++
+		if r.Header.Get("X-API-KEY") != "test-blink-api-key" {
+			t.Fatalf("unexpected Blink X-API-KEY: %s", r.Header.Get("X-API-KEY"))
+		}
 
-	messageRepository := messages.NewRepository(db)
-	messageService := messages.NewService(messageRepository)
-	messageHandler := messages.NewHandler(messageService)
+		var payload struct {
+			Variables struct {
+				Input struct {
+					WalletID string `json:"walletId"`
+					Amount   int64  `json:"amount"`
+					Memo     string `json:"memo"`
+				} `json:"input"`
+			} `json:"variables"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Fatalf("decode Blink payload: %v", err)
+		}
+		if payload.Variables.Input.WalletID != "test-blink-wallet-id" {
+			t.Fatalf("unexpected walletId: %s", payload.Variables.Input.WalletID)
+		}
 
-	invoiceRepository := invoices.NewRepository(db)
-	invoiceService := invoices.NewService(invoiceRepository)
-	invoiceHandler := invoices.NewHandler(invoiceService)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"data": {
+				"lnInvoiceCreate": {
+					"invoice": {
+						"paymentRequest": "lnbc-test-payment-request",
+						"paymentHash": "test-payment-hash"
+					},
+					"errors": []
+				}
+			}
+		}`))
+	}))
+
+	blinkClient := lightning.NewBlinkClient(
+		"test-blink-api-key",
+		"test-blink-wallet-id",
+		blinkServer.URL,
+	)
+	blinkClient.HTTPClient = blinkServer.Client()
 
 	const webhookSecret = "test-webhook-secret"
 
-	webhookRepository := webhooks.NewRepository(db)
-	webhookService := webhooks.NewService(
-		webhookRepository,
-		invoiceService,
-		webhookSecret,
-	)
-	webhookHandler := webhooks.NewHandler(webhookService)
-
-	state := &AppState{
-		DB:    db,
-		Forms: formService,
-		CreateLightningInvoice: func(
-			apiKey string,
-			walletID string,
-			amountSats int64,
-			memo string,
-		) (*lightning.InvoiceResult, error) {
-			return &lightning.InvoiceResult{
-				PaymentRequest: "lnbc-test-payment-request",
-				PaymentHash:    "test-payment-hash",
-			}, nil
-		},
-	}
-
 	router := gin.New()
-	protected := router.Group("/api")
-	protected.Use(middleware.Auth("", true))
-
-	protected.GET("/forms", formHandler.List)
-	protected.PUT("/forms/:id", formHandler.Update)
-	protected.DELETE("/forms/:id", formHandler.Delete)
-	protected.GET("/messages", messageHandler.List)
-
-	router.POST("/api/invoices", state.createInvoice)
-	router.POST("/api/webhooks/lightning", webhookHandler.Handle)
-
-	router.GET("/api/invoices/:id", invoiceHandler.Get)
+	registerRoutes(router, db, blinkClient, webhookSecret, "", true)
 
 	t.Cleanup(func() {
+		blinkServer.Close()
 		db.Close()
 	})
 
@@ -313,6 +310,12 @@ func TestInvoicePaymentCreditsOwnerBalance(t *testing.T) {
 
 	if created.InvoiceID != "test-payment-hash" {
 		t.Fatalf("unexpected invoice ID: %s", created.InvoiceID)
+	}
+	if created.PaymentRequest != "lnbc-test-payment-request" {
+		t.Fatalf("unexpected payment_request: %s", created.PaymentRequest)
+	}
+	if created.PaymentHash != "test-payment-hash" {
+		t.Fatalf("unexpected payment_hash: %s", created.PaymentHash)
 	}
 
 	// 2. Confirm the pending message belongs to the form owner.
