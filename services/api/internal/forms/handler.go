@@ -33,6 +33,22 @@ func (h *Handler) List(c *gin.Context) {
 	c.JSON(http.StatusOK, forms)
 }
 
+func (h *Handler) Get(c *gin.Context) {
+	ownerID, ok := middleware.OwnerID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
+	form, err := h.service.Get(c.Request.Context(), ownerID, c.Param("id"))
+	if err != nil {
+		h.respondWithError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, form)
+}
+
 func (h *Handler) Create(c *gin.Context) {
 	ownerID, ok := middleware.OwnerID(c)
 	if !ok {
@@ -106,6 +122,8 @@ func (h *Handler) respondWithError(c *gin.Context, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "allowed domain is required"})
 	case errors.Is(err, ErrInvalidAmount):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "amount_sats must be between 1 and 10000"})
+	case errors.Is(err, ErrInvalidMinAmount):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "min_amount_sats must be between 1 and amount_sats"})
 	case errors.Is(err, ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 	default:
