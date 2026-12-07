@@ -171,6 +171,84 @@ func TestServiceDelete(t *testing.T) {
 	}
 }
 
+func TestServiceCreateBoundaryAmountsAndDefaults(t *testing.T) {
+	service := newFormsTestService(t)
+	ctx := context.Background()
+
+	minForm, err := service.Create(ctx, "owner-a", CreateFormRequest{
+		Name: "Minimum sats", Domain: "example.com", AmountSats: 1,
+	})
+	if err != nil {
+		t.Fatalf("expected amount_sats=1 to succeed: %v", err)
+	}
+	if minForm.MinAmountSats != 1 {
+		t.Errorf("min_amount_sats = %d; want 1", minForm.MinAmountSats)
+	}
+
+	maxForm, err := service.Create(ctx, "owner-a", CreateFormRequest{
+		Name: "Maximum sats", Domain: "example.com", AmountSats: 10000,
+	})
+	if err != nil {
+		t.Fatalf("expected amount_sats=10000 to succeed: %v", err)
+	}
+	if maxForm.MinAmountSats != 5 {
+		t.Errorf("min_amount_sats = %d; want default 5", maxForm.MinAmountSats)
+	}
+}
+
+func TestServiceUpdateLowersMinAmountWhenOmitted(t *testing.T) {
+	service := newFormsTestService(t)
+	ctx := context.Background()
+
+	created, err := service.Create(ctx, "owner-a", CreateFormRequest{
+		Name: "Original", Domain: "example.com", AmountSats: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	updated, err := service.Update(ctx, "owner-a", created.ID, UpdateFormRequest{
+		Name: "Lowered", Domain: "example.com", AmountSats: 2,
+	})
+	if err != nil {
+		t.Fatalf("expected lowering amount_sats to 2 without min_amount_sats to succeed: %v", err)
+	}
+	if updated.MinAmountSats != 2 {
+		t.Errorf("min_amount_sats = %d; want 2", updated.MinAmountSats)
+	}
+
+	_, err = service.Update(ctx, "owner-a", created.ID, UpdateFormRequest{
+		Name: "Invalid min", Domain: "example.com", AmountSats: 2, MinAmountSats: int64Ptr(5),
+	})
+	if !errors.Is(err, ErrInvalidMinAmount) {
+		t.Fatalf("got error %v; want ErrInvalidMinAmount", err)
+	}
+}
+
+func TestServiceGetIsOwnerScoped(t *testing.T) {
+	service := newFormsTestService(t)
+	ctx := context.Background()
+
+	created, err := service.Create(ctx, "owner-a", CreateFormRequest{
+		Name: "Owned", Domain: "example.com", AmountSats: 50,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := service.Get(ctx, "owner-a", created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != created.ID {
+		t.Fatalf("got ID %q; want %q", got.ID, created.ID)
+	}
+
+	if _, err := service.Get(ctx, "owner-b", created.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("got error %v; want ErrNotFound", err)
+	}
+}
+
 func int64Ptr(value int64) *int64 {
 	return &value
 }
