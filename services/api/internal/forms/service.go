@@ -10,9 +10,10 @@ import (
 )
 
 var (
-	ErrInvalidName   = errors.New("form name is required")
-	ErrInvalidDomain = errors.New("form domain is required")
-	ErrInvalidAmount = errors.New("amount must be between 1 and 10000 sats")
+	ErrInvalidName      = errors.New("form name is required")
+	ErrInvalidDomain    = errors.New("form domain is required")
+	ErrInvalidAmount    = errors.New("amount must be between 1 and 10000 sats")
+	ErrInvalidMinAmount = errors.New("minimum amount must be between 1 and 10000 sats")
 )
 
 type Service struct {
@@ -36,7 +37,13 @@ func (s *Service) Create(ctx context.Context, ownerID string, request CreateForm
 		CreatedAt:  time.Now().UTC(),
 	}
 
-	if err := validateForm(form.Name, form.Domain, form.AmountSats); err != nil {
+	if request.MinAmountSats == nil {
+		form.MinAmountSats = 5
+	} else {
+		form.MinAmountSats = *request.MinAmountSats
+	}
+
+	if err := validateForm(form.Name, form.Domain, form.AmountSats, form.MinAmountSats); err != nil {
 		return nil, err
 	}
 
@@ -48,14 +55,24 @@ func (s *Service) Create(ctx context.Context, ownerID string, request CreateForm
 }
 
 func (s *Service) Update(ctx context.Context, ownerID, id string, request UpdateFormRequest) (*Form, error) {
-	form := Form{
-		ID:         id,
-		Name:       strings.TrimSpace(request.Name),
-		Domain:     strings.TrimSpace(request.Domain),
-		AmountSats: request.AmountSats,
+	existing, err := s.repository.GetByIDAndOwner(ctx, id, ownerID)
+	if err != nil {
+		return nil, err
 	}
 
-	if err := validateForm(form.Name, form.Domain, form.AmountSats); err != nil {
+	form := Form{
+		ID:            id,
+		Name:          strings.TrimSpace(request.Name),
+		Domain:        strings.TrimSpace(request.Domain),
+		AmountSats:    request.AmountSats,
+		MinAmountSats: existing.MinAmountSats,
+	}
+
+	if request.MinAmountSats != nil {
+		form.MinAmountSats = *request.MinAmountSats
+	}
+
+	if err := validateForm(form.Name, form.Domain, form.AmountSats, form.MinAmountSats); err != nil {
 		return nil, err
 	}
 
@@ -74,7 +91,7 @@ func (s *Service) GetPublic(ctx context.Context, id string) (*Form, error) {
 	return s.repository.GetByID(ctx, id)
 }
 
-func validateForm(name, domain string, amountSats int64) error {
+func validateForm(name, domain string, amountSats, minAmountSats int64) error {
 	if name == "" {
 		return ErrInvalidName
 	}
@@ -83,6 +100,12 @@ func validateForm(name, domain string, amountSats int64) error {
 	}
 	if amountSats < 1 || amountSats > 10000 {
 		return ErrInvalidAmount
+	}
+	if minAmountSats < 1 || minAmountSats > 10000 {
+		return ErrInvalidMinAmount
+	}
+	if minAmountSats > amountSats {
+		return ErrInvalidMinAmount
 	}
 	return nil
 }
