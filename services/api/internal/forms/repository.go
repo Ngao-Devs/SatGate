@@ -89,7 +89,7 @@ func (r *Repository) GetByID(ctx context.Context, id string) (*Form, error) {
 		WHERE id = ?
 	`, id).Scan(
 		&form.ID,
-		&form.OwnerID,
+		&ownerID,
 		&form.Name,
 		&form.Domain,
 		&form.AmountSats,
