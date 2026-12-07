@@ -15,6 +15,80 @@ func NewRepository(db *sql.DB) *Repository {
 	return &Repository{db: db}
 }
 
+// CreateWithMessage persists a pending message and its corresponding invoice atomically.
+func (r *Repository) CreateWithMessage(
+	ctx context.Context,
+	msg PendingMessageRecord,
+	inv InvoiceRecord,
+) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin invoice transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO messages (
+			id,
+			owner_id,
+			form_id,
+			sender_name,
+			sender_email,
+			body,
+			status,
+			payment_hash,
+			created_at,
+			paid_at
+		)
+		VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, NULL)
+	`,
+		msg.ID,
+		msg.OwnerID,
+		msg.FormID,
+		msg.SenderName,
+		msg.SenderEmail,
+		msg.Body,
+		msg.PaymentHash,
+		msg.CreatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("insert pending message: %w", err)
+	}
+
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO invoices (
+			id,
+			message_id,
+			amount_sats,
+			payment_request,
+			payment_hash,
+			status,
+			preimage,
+			created_at,
+			paid_at,
+			expires_at
+		)
+		VALUES (?, ?, ?, ?, ?, 'pending', NULL, ?, NULL, ?)
+	`,
+		inv.ID,
+		inv.MessageID,
+		inv.AmountSats,
+		inv.PaymentRequest,
+		inv.PaymentHash,
+		inv.CreatedAt,
+		inv.ExpiresAt,
+	)
+	if err != nil {
+		return fmt.Errorf("insert invoice: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit invoice transaction: %w", err)
+	}
+
+	return nil
+}
+
 func (r *Repository) GetStatus(ctx context.Context, id string) (*InvoiceStatusResponse, error) {
 	var response InvoiceStatusResponse
 
