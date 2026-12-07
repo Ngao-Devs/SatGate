@@ -62,14 +62,6 @@ func main() {
 	formRepository := forms.NewRepository(db)
 	formService := forms.NewService(formRepository)
 
-	invoiceRepository := invoices.NewRepository(db)
-	invoiceService := invoices.NewService(invoiceRepository)
-	invoiceHandler := invoices.NewHandler(invoiceService)
-
-	webhookRepository := webhooks.NewRepository(db)
-	webhookService := webhooks.NewService(webhookRepository, invoiceService, webhookSecret)
-	webhookHandler := webhooks.NewHandler(webhookService)
-
 	state := &AppState{
 		DB:                     db,
 		Forms:                  formService,
@@ -77,12 +69,6 @@ func main() {
 		BlinkWalletID:          getenv("BLINK_WALLET_ID", ""),
 		CreateLightningInvoice: lightning.CreateInvoice,
 	}
-
-	formHandler := forms.NewHandler(formService)
-
-	messageRepository := messages.NewRepository(db)
-	messageService := messages.NewService(messageRepository)
-	messageHandler := messages.NewHandler(messageService)
 
 	log.Printf(
 		"Blink configured: api_key=%t wallet_id=%t",
@@ -100,29 +86,7 @@ func main() {
 
 	r := gin.Default()
 	r.Use(cors.Default())
-
-	r.GET("/health", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"status": "ok"})
-	})
-
-	protected := r.Group("/api")
-	protected.Use(middleware.Auth(jwtSecret, allowMockTokens))
-
-	protected.GET("/forms", formHandler.List)
-	protected.POST("/forms", formHandler.Create)
-	protected.PUT("/forms/:id", formHandler.Update)
-	protected.DELETE("/forms/:id", formHandler.Delete)
-
-	protected.GET("/messages", messageHandler.List)
-
-	r.POST("/api/invoices", state.createInvoice)
-	r.GET("/api/invoices/:id", invoiceHandler.Get)
-
-	if allowMockTokens {
-		r.POST("/api/invoices/:id/mock-pay", invoiceHandler.MockPay)
-	}
-
-	r.POST("/api/webhooks/lightning", webhookHandler.Handle)
+	registerRoutes(r, db, state, webhookSecret, jwtSecret, allowMockTokens)
 
 	// sub, err := fs.Sub(staticFiles, "dist")
 	// if err != nil {
@@ -141,6 +105,66 @@ func main() {
 	if err := r.Run(":" + port); err != nil {
 		log.Fatalf("server error: %v", err)
 	}
+}
+
+func newRouter(
+	db *sql.DB,
+	state *AppState,
+	webhookSecret string,
+	jwtSecret string,
+	allowMockTokens bool,
+) *gin.Engine {
+	r := gin.New()
+	r.Use(gin.Recovery(), cors.Default())
+	registerRoutes(r, db, state, webhookSecret, jwtSecret, allowMockTokens)
+	return r
+}
+
+func registerRoutes(
+	r *gin.Engine,
+	db *sql.DB,
+	state *AppState,
+	webhookSecret string,
+	jwtSecret string,
+	allowMockTokens bool,
+) {
+	formHandler := forms.NewHandler(state.Forms)
+
+	messageRepository := messages.NewRepository(db)
+	messageService := messages.NewService(messageRepository)
+	messageHandler := messages.NewHandler(messageService)
+
+	invoiceRepository := invoices.NewRepository(db)
+	invoiceService := invoices.NewService(invoiceRepository)
+	invoiceHandler := invoices.NewHandler(invoiceService)
+
+	webhookRepository := webhooks.NewRepository(db)
+	webhookService := webhooks.NewService(webhookRepository, invoiceService, webhookSecret)
+	webhookHandler := webhooks.NewHandler(webhookService)
+
+	r.GET("/health", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+
+	protected := r.Group("/api")
+	protected.Use(middleware.Auth(jwtSecret, allowMockTokens))
+
+	protected.GET("/forms", formHandler.List)
+	protected.GET("/forms/:id", formHandler.Get)
+	protected.POST("/forms", formHandler.Create)
+	protected.PUT("/forms/:id", formHandler.Update)
+	protected.DELETE("/forms/:id", formHandler.Delete)
+
+	protected.GET("/messages", messageHandler.List)
+
+	r.POST("/api/invoices", state.createInvoice)
+	r.GET("/api/invoices/:id", invoiceHandler.Get)
+
+	if allowMockTokens {
+		r.POST("/api/invoices/:id/mock-pay", invoiceHandler.MockPay)
+	}
+
+	r.POST("/api/webhooks/lightning", webhookHandler.Handle)
 }
 
 func (s *AppState) createInvoice(c *gin.Context) {
