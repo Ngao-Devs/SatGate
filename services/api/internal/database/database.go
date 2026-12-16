@@ -17,7 +17,9 @@ func SeedDefaultForm(db *sql.DB) error {
 	}
 
 	_, err := db.Exec(
-		"INSERT INTO forms (id, owner_id, name, domain, amount_sats, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+		`INSERT INTO forms (
+			id, owner_id, name, domain, amount_sats, created_at
+		) VALUES (?, ?, ?, ?, ?, ?)`,
 		"demo-form", "demo-user", "Sarah's Portfolio", "localhost", 5, time.Now().UTC(),
 	)
 	return err

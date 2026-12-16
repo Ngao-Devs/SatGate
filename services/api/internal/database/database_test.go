@@ -57,10 +57,29 @@ func TestRunMigrationsUpgradesExistingFormsTable(t *testing.T) {
 		);
 
 		INSERT INTO forms (id, name, domain, amount_sats, created_at)
-		VALUES ('demo-form', 'Demo', 'localhost', 5, CURRENT_TIMESTAMP);
+		VALUES ('demo-form', 'Demo', 'localhost', 100, CURRENT_TIMESTAMP);
+
+		CREATE TABLE messages (
+			id TEXT PRIMARY KEY,
+			form_id TEXT NOT NULL,
+			sender_name TEXT NOT NULL,
+			sender_email TEXT NOT NULL,
+			body TEXT NOT NULL,
+			status TEXT NOT NULL DEFAULT 'pending',
+			payment_hash TEXT,
+			created_at DATETIME NOT NULL,
+			paid_at DATETIME
+		);
+
+		INSERT INTO messages (
+			id, form_id, sender_name, sender_email, body, created_at
+		) VALUES (
+			'legacy-message', 'demo-form', 'Test User',
+			'test@example.com', 'Hello', CURRENT_TIMESTAMP
+		);
 	`)
 	if err != nil {
-		t.Fatalf("create legacy forms table: %v", err)
+		t.Fatalf("create legacy tables: %v", err)
 	}
 
 	if err := RunMigrations(db); err != nil {
@@ -71,18 +90,44 @@ func TestRunMigrationsUpgradesExistingFormsTable(t *testing.T) {
 	if err := db.QueryRow(
 		"SELECT owner_id FROM forms WHERE id = 'demo-form'",
 	).Scan(&ownerID); err != nil {
-		t.Fatalf("read migrated owner: %v", err)
+		t.Fatalf("read migrated form owner: %v", err)
 	}
-
 	if ownerID != "demo-user" {
 		t.Errorf("expected demo-user owner, got %q", ownerID)
 	}
 
-	var indexName string
+	var satBalance, minAmountSats int64
+	if err := db.QueryRow(`
+		SELECT sat_balance, min_amount_sats
+		FROM forms WHERE id = 'demo-form'
+	`).Scan(&satBalance, &minAmountSats); err != nil {
+		t.Fatalf("read migrated balance defaults: %v", err)
+	}
+	if satBalance != 0 {
+		t.Errorf("expected sat_balance 0, got %d", satBalance)
+	}
+	if minAmountSats != 5 {
+		t.Errorf("expected min_amount_sats 5, got %d", minAmountSats)
+	}
+
+	var messageOwnerID string
 	if err := db.QueryRow(
-		"SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_forms_owner_id'",
-	).Scan(&indexName); err != nil {
-		t.Errorf("expected owner index to exist: %v", err)
+		"SELECT owner_id FROM messages WHERE id = 'legacy-message'",
+	).Scan(&messageOwnerID); err != nil {
+		t.Fatalf("read migrated message owner: %v", err)
+	}
+	if messageOwnerID != "demo-user" {
+		t.Errorf("expected message owner demo-user, got %q", messageOwnerID)
+	}
+
+	for _, index := range []string{"idx_forms_owner_id", "idx_messages_owner_id"} {
+		var indexName string
+		if err := db.QueryRow(
+			"SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?",
+			index,
+		).Scan(&indexName); err != nil {
+			t.Errorf("expected index %q to exist: %v", index, err)
+		}
 	}
 }
 

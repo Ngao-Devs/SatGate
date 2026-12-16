@@ -26,7 +26,7 @@ func runVersionedMigrations(db *sql.DB) error {
 		return err
 	}
 
-	if err := ensureFormOwnerColumn(db); err != nil {
+	if err := ensureLegacyColumns(db); err != nil {
 		return err
 	}
 
@@ -82,14 +82,76 @@ func runVersionedMigrations(db *sql.DB) error {
 		}
 	}
 
+	if err := ensureLegacyColumns(db); err != nil {
+		return err
+	}
+
 	return nil
 }
 
-// SQLite cannot ADD COLUMN IF NOT EXISTS, so the legacy column check stays in Go.
-func ensureFormOwnerColumn(db *sql.DB) error {
+// SQLite cannot ADD COLUMN IF NOT EXISTS, so legacy upgrades stay in Go.
+func ensureLegacyColumns(db *sql.DB) error {
+	columns := []struct {
+		table string
+		name  string
+		sql   string
+	}{
+		{"forms", "owner_id", "ALTER TABLE forms ADD COLUMN owner_id TEXT"},
+		{"forms", "sat_balance", "ALTER TABLE forms ADD COLUMN sat_balance INTEGER NOT NULL DEFAULT 0"},
+		{"forms", "min_amount_sats", "ALTER TABLE forms ADD COLUMN min_amount_sats INTEGER NOT NULL DEFAULT 5"},
+		{"messages", "owner_id", "ALTER TABLE messages ADD COLUMN owner_id TEXT"},
+	}
+
+	for _, column := range columns {
+		if err := ensureColumn(db, column.table, column.name, column.sql); err != nil {
+			return err
+		}
+	}
+
+	if _, err := db.Exec(
+		"UPDATE forms SET owner_id = ? WHERE id = ? AND owner_id IS NULL",
+		"demo-user", "demo-form",
+	); err != nil {
+		var tableCount int
+		if countErr := db.QueryRow(
+			"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'forms'",
+		).Scan(&tableCount); countErr != nil {
+			return countErr
+		}
+		if tableCount == 0 {
+			return nil
+		}
+		return err
+	}
+
+	if _, err := db.Exec(`
+		UPDATE messages
+		SET owner_id = (SELECT owner_id FROM forms WHERE forms.id = messages.form_id)
+		WHERE owner_id IS NULL
+	`); err != nil {
+		var tableCount int
+		if countErr := db.QueryRow(
+			"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'messages'",
+		).Scan(&tableCount); countErr != nil {
+			return countErr
+		}
+		if tableCount == 0 {
+			return nil
+		}
+		return err
+	}
+
+	_, err := db.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_forms_owner_id ON forms(owner_id);
+		CREATE INDEX IF NOT EXISTS idx_messages_owner_id ON messages(owner_id);
+	`)
+	return err
+}
+
+func ensureColumn(db *sql.DB, table, column, alterSQL string) error {
 	var tableCount int
 	if err := db.QueryRow(
-		"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'forms'",
+		"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table,
 	).Scan(&tableCount); err != nil {
 		return err
 	}
@@ -97,35 +159,29 @@ func ensureFormOwnerColumn(db *sql.DB) error {
 		return nil
 	}
 
-	rows, err := db.Query("PRAGMA table_info(forms)")
+	rows, err := db.Query("PRAGMA table_info(" + table + ")")
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
 
-	hasOwnerID := false
 	for rows.Next() {
 		var cid, notNull, primaryKey int
 		var name, columnType string
 		var defaultValue sql.NullString
-
-		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
-			rows.Close()
+		if err := rows.Scan(
+			&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey,
+		); err != nil {
 			return err
 		}
-		if name == "owner_id" {
-			hasOwnerID = true
+		if name == column {
+			return nil
 		}
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
 		return err
 	}
-	rows.Close()
 
-	if hasOwnerID {
-		return nil
-	}
-
-	_, err = db.Exec("ALTER TABLE forms ADD COLUMN owner_id TEXT")
+	_, err = db.Exec(alterSQL)
 	return err
 }

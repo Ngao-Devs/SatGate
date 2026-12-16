@@ -4,12 +4,15 @@ CREATE TABLE IF NOT EXISTS forms (
     name        TEXT NOT NULL,
     domain      TEXT NOT NULL,
     amount_sats INTEGER NOT NULL,
+    sat_balance INTEGER NOT NULL DEFAULT 0,
+    min_amount_sats INTEGER NOT NULL DEFAULT 5,
     created_at  DATETIME NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS messages (
     id           TEXT PRIMARY KEY,
     form_id      TEXT NOT NULL,
+    owner_id     TEXT,
     sender_name  TEXT NOT NULL,
     sender_email TEXT NOT NULL,
     body         TEXT NOT NULL,

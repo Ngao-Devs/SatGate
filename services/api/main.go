@@ -33,6 +33,13 @@ type AppState struct {
 	Forms         *forms.Service
 	BlinkApiKey   string
 	BlinkWalletID string
+
+	CreateLightningInvoice func(
+		string,
+		string,
+		int64,
+		string,
+	) (*lightning.InvoiceResult, error)
 }
 
 var createInvoiceWithProvider = lightning.CreateInvoiceWithContext
@@ -90,10 +97,11 @@ func main() {
 	webhookHandler := webhooks.NewHandler(webhookService)
 
 	state := &AppState{
-		DB:            db,
-		Forms:         formService,
-		BlinkApiKey:   getenv("BLINK_API_KEY", ""),
-		BlinkWalletID: getenv("BLINK_WALLET_ID", ""),
+		DB:                     db,
+		Forms:                  formService,
+		BlinkApiKey:            getenv("BLINK_API_KEY", ""),
+		BlinkWalletID:          getenv("BLINK_WALLET_ID", ""),
+		CreateLightningInvoice: lightning.CreateInvoice,
 	}
 
 	formHandler := forms.NewHandler(formService)
@@ -189,6 +197,11 @@ func (s *AppState) createInvoice(c *gin.Context) {
 		return
 	}
 
+	if strings.TrimSpace(form.OwnerID) == "" {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "form owner is missing"})
+		return
+	}
+
 	messageID := uuid.New().String()
 	now := time.Now().UTC()
 
@@ -197,13 +210,25 @@ func (s *AppState) createInvoice(c *gin.Context) {
 		strings.TrimSpace(req.SenderName),
 	)
 
-	blink, err := createInvoiceWithProvider(
-		c.Request.Context(),
-		s.BlinkApiKey,
-		s.BlinkWalletID,
-		form.AmountSats,
-		memo,
-	)
+	createInvoice := s.CreateLightningInvoice
+	var blink *lightning.InvoiceResult
+	if createInvoice != nil {
+		blink, err = createInvoice(
+			s.BlinkApiKey,
+			s.BlinkWalletID,
+			form.AmountSats,
+			memo,
+		)
+	} else {
+		blink, err = createInvoiceWithProvider(
+			c.Request.Context(),
+			s.BlinkApiKey,
+			s.BlinkWalletID,
+			form.AmountSats,
+			memo,
+		)
+	}
+
 	if err != nil {
 		log.Printf("Blink invoice creation failed: %v", err)
 
@@ -228,6 +253,7 @@ func (s *AppState) createInvoice(c *gin.Context) {
 	_, err = tx.Exec(`
         INSERT INTO messages (
             id,
+            owner_id,
             form_id,
             sender_name,
             sender_email,
@@ -237,9 +263,10 @@ func (s *AppState) createInvoice(c *gin.Context) {
             created_at,
             paid_at
         )
-        VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, NULL)
+        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, NULL)
     `,
 		messageID,
+		form.OwnerID,
 		req.FormID,
 		strings.TrimSpace(req.SenderName),
 		strings.TrimSpace(req.SenderEmail),
