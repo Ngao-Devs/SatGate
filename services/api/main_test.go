@@ -127,6 +127,7 @@ func newTestAPI(t *testing.T) (*sql.DB, *gin.Engine) {
 	protected.Use(middleware.Auth("", true))
 
 	protected.GET("/forms", formHandler.List)
+	protected.GET("/forms/:id", formHandler.Get)
 	protected.PUT("/forms/:id", formHandler.Update)
 	protected.DELETE("/forms/:id", formHandler.Delete)
 	protected.GET("/messages", messageHandler.List)

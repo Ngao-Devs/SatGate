@@ -2,9 +2,12 @@ package lightning
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"time"
 )
 
 const blinkGraphQLEndpoint = "https://api.blink.sv/graphql"
@@ -20,9 +23,37 @@ func CreateInvoice(
 	amountSats int64,
 	memo string,
 ) (*InvoiceResult, error) {
-	return createInvoice(
-		http.DefaultClient,
-		blinkGraphQLEndpoint,
+	return CreateInvoiceWithContext(context.Background(), apiKey, walletID, amountSats, memo)
+}
+
+// CreateInvoiceWithContext uses BLINK_API_URL when configured and a bounded
+// HTTP client so provider calls cannot hang a request indefinitely.
+func CreateInvoiceWithContext(
+	ctx context.Context,
+	apiKey string,
+	walletID string,
+	amountSats int64,
+	memo string,
+) (*InvoiceResult, error) {
+	if apiKey == "" {
+		return nil, fmt.Errorf("BLINK_API_KEY is not configured")
+	}
+	if walletID == "" {
+		return nil, fmt.Errorf("BLINK_WALLET_ID is not configured")
+	}
+	if amountSats <= 0 {
+		return nil, fmt.Errorf("amount must be positive")
+	}
+
+	endpoint := os.Getenv("BLINK_API_URL")
+	if endpoint == "" {
+		endpoint = blinkGraphQLEndpoint
+	}
+
+	return createInvoiceWithContext(
+		ctx,
+		&http.Client{Timeout: 10 * time.Second},
+		endpoint,
 		apiKey,
 		walletID,
 		amountSats,
@@ -31,6 +62,26 @@ func CreateInvoice(
 }
 
 func createInvoice(
+	client *http.Client,
+	endpoint string,
+	apiKey string,
+	walletID string,
+	amountSats int64,
+	memo string,
+) (*InvoiceResult, error) {
+	return createInvoiceWithContext(
+		context.Background(),
+		client,
+		endpoint,
+		apiKey,
+		walletID,
+		amountSats,
+		memo,
+	)
+}
+
+func createInvoiceWithContext(
+	ctx context.Context,
 	client *http.Client,
 	endpoint string,
 	apiKey string,
@@ -66,7 +117,8 @@ func createInvoice(
 		return nil, err
 	}
 
-	req, err := http.NewRequest(
+	req, err := http.NewRequestWithContext(
+		ctx,
 		http.MethodPost,
 		endpoint,
 		bytes.NewReader(body),
@@ -89,6 +141,9 @@ func createInvoice(
 	}
 
 	var result struct {
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
 		Data struct {
 			LnInvoiceCreate struct {
 				Invoice struct {
@@ -106,6 +161,10 @@ func createInvoice(
 		return nil, err
 	}
 
+	if len(result.Errors) > 0 {
+		return nil, fmt.Errorf("blink error: %s", result.Errors[0].Message)
+	}
+
 	invoice := result.Data.LnInvoiceCreate.Invoice
 
 	if len(result.Data.LnInvoiceCreate.Errors) > 0 {
@@ -117,6 +176,9 @@ func createInvoice(
 
 	if invoice.PaymentRequest == "" {
 		return nil, fmt.Errorf("blink returned empty invoice")
+	}
+	if invoice.PaymentHash == "" {
+		return nil, fmt.Errorf("blink returned empty payment hash")
 	}
 
 	return &InvoiceResult{

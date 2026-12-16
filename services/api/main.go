@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"crypto/sha256"
 	"database/sql"
 	"satgate/internal/database"
 	"satgate/internal/forms"
@@ -38,6 +40,30 @@ type AppState struct {
 		int64,
 		string,
 	) (*lightning.InvoiceResult, error)
+}
+
+var createInvoiceWithProvider = lightning.CreateInvoiceWithContext
+
+func init() {
+	if strings.ToLower(getenv("APP_ENV", "production")) == "development" &&
+		(getenv("BLINK_API_KEY", "") == "" || getenv("BLINK_WALLET_ID", "") == "") {
+		createInvoiceWithProvider = createMockInvoice
+	}
+}
+
+func createMockInvoice(
+	_ context.Context,
+	apiKey string,
+	walletID string,
+	amountSats int64,
+	memo string,
+) (*lightning.InvoiceResult, error) {
+	seed := fmt.Sprintf("%s|%s|%d|%s|%d", apiKey, walletID, amountSats, memo, time.Now().UnixNano())
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(seed)))
+	return &lightning.InvoiceResult{
+		PaymentRequest: "lnbc" + fmt.Sprintf("%d", amountSats) + "p1mock" + hash[:16],
+		PaymentHash:    hash,
+	}, nil
 }
 
 func main() {
@@ -109,6 +135,7 @@ func main() {
 	protected.Use(middleware.Auth(jwtSecret, allowMockTokens))
 
 	protected.GET("/forms", formHandler.List)
+	protected.GET("/forms/:id", formHandler.Get)
 	protected.POST("/forms", formHandler.Create)
 	protected.PUT("/forms/:id", formHandler.Update)
 	protected.DELETE("/forms/:id", formHandler.Delete)
@@ -184,16 +211,23 @@ func (s *AppState) createInvoice(c *gin.Context) {
 	)
 
 	createInvoice := s.CreateLightningInvoice
-	if createInvoice == nil {
-		createInvoice = lightning.CreateInvoice
+	var blink *lightning.InvoiceResult
+	if createInvoice != nil {
+		blink, err = createInvoice(
+			s.BlinkApiKey,
+			s.BlinkWalletID,
+			form.AmountSats,
+			memo,
+		)
+	} else {
+		blink, err = createInvoiceWithProvider(
+			c.Request.Context(),
+			s.BlinkApiKey,
+			s.BlinkWalletID,
+			form.AmountSats,
+			memo,
+		)
 	}
-
-	blink, err := createInvoice(
-		s.BlinkApiKey,
-		s.BlinkWalletID,
-		form.AmountSats,
-		memo,
-	)
 
 	if err != nil {
 		log.Printf("Blink invoice creation failed: %v", err)
@@ -291,6 +325,7 @@ func (s *AppState) createInvoice(c *gin.Context) {
 		InvoiceID:      invoiceID,
 		MessageID:      messageID,
 		PaymentRequest: paymentRequest,
+		PaymentHash:    paymentHash,
 		AmountSats:     form.AmountSats,
 		Status:         "pending",
 		ExpiresAt:      expiresAt,

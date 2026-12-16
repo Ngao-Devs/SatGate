@@ -33,6 +33,22 @@ func (h *Handler) List(c *gin.Context) {
 	c.JSON(http.StatusOK, forms)
 }
 
+func (h *Handler) Get(c *gin.Context) {
+	ownerID, ok := middleware.OwnerID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
+	form, err := h.service.Get(c.Request.Context(), ownerID, c.Param("id"))
+	if err != nil {
+		h.respondWithError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, form)
+}
+
 func (h *Handler) Create(c *gin.Context) {
 	ownerID, ok := middleware.OwnerID(c)
 	if !ok {

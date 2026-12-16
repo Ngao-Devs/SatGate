@@ -28,6 +28,10 @@ func (s *Service) List(ctx context.Context, ownerID string) ([]Form, error) {
 	return s.repository.ListByOwner(ctx, ownerID)
 }
 
+func (s *Service) Get(ctx context.Context, ownerID, id string) (*Form, error) {
+	return s.repository.GetByIDAndOwner(ctx, id, ownerID)
+}
+
 func (s *Service) Create(ctx context.Context, ownerID string, request CreateFormRequest) (*Form, error) {
 	form := Form{
 		ID:         uuid.NewString(),
