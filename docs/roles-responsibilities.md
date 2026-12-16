@@ -4,9 +4,9 @@
 
 This document defines the technical roles required to develop and maintain SatGate, the responsibilities associated with each role, and the recommended number of contributors needed.
 
-SatGate is a security service designed to reduce spam and automated abuse through economic friction and appropriate security controls. Its backend is primarily written in Go, and its current testing-stage payment integration uses the Blink API.
+SatGate is a security service designed to reduce spam and automated abuse through economic friction and appropriate security controls. Its backend is primarily written in Go, and its current testing and web implementation are organized around a small set of focused engineering responsibilities.
 
-These roles support the implementation of SatGate's Architecture Decision Records (ADRs). The staffing numbers are recommended targets rather than strict limits. Contributors may support multiple roles depending on their skills and the project's needs.
+These roles support the implementation of SatGate's Architecture Decision Records (ADRs). The staffing numbers are recommended targets rather than strict limits. Contributors may support multiple roles when appropriate.
 
 ## 2. Technical Roles
 

@@ -1,22 +1,19 @@
-const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080") + "/api";
+import type { SatGoForm, SatGoMessage, InvoiceResponse, InvoiceStatusResponse } from "./types";
+
+const API_BASE_URL = `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080"}/api`;
 
 export const API_URL = API_BASE_URL;
 
-function getAuthHeaders() {
-  const headers: Record<string, string> = {};
-  if (typeof window !== "undefined") {
-    const token = localStorage.getItem("satgo_token");
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    } else {
-      // In development / demo, fallback to a mock token to avoid setup friction
-      headers["Authorization"] = "Bearer mock-owner-demo-user";
-    }
-  } else {
-    headers["Authorization"] = "Bearer mock-owner-demo-user";
+type CreateInvoicePayload = {
+  sender_name: string;
+  sender_email: string;
+  body: string;
+};
+
+function getAuthHeaders(): Record<string, string> {
+  if (typeof window === "undefined") {
+    return {};
   }
-  return headers;
-}
 
 export async function createInvoice(
   form_id: string,
@@ -31,8 +28,8 @@ export async function createInvoice(
     body: JSON.stringify({ form_id, sender_name, sender_email, body, amount_sats }),
   });
 
-  if (!response.ok) {
-    throw new Error("Failed to create invoice");
+  if (token) {
+    return { Authorization: `Bearer ${token}` };
   }
 
   const invoice = await response.json();
@@ -42,10 +39,11 @@ export async function createInvoice(
   };
 }
 
-export async function checkInvoice(payment_hash: string) {
-  const response = await fetch(`${API_BASE_URL}/invoices/${payment_hash}`);
-  if (!response.ok) {
-    throw new Error("Failed to check invoice status");
+async function getErrorMessage(response: Response, fallback: string): Promise<string> {
+  const body = await response.json().catch(() => null);
+
+  if (body && typeof body.error === "string") {
+    return body.error;
   }
   const invoice = await response.json();
   return { ...invoice, paid: invoice.status === "paid" };
@@ -55,9 +53,11 @@ export async function getForm(form_id: string) {
   const response = await fetch(`${API_BASE_URL}/forms/${form_id}`, {
     headers: getAuthHeaders(),
   });
+
   if (!response.ok) {
     throw new Error("Form not found");
   }
+
   return response.json();
 }
 
@@ -82,9 +82,11 @@ export async function getForms() {
   const response = await fetch(`${API_BASE_URL}/forms`, {
     headers: getAuthHeaders(),
   });
+
   if (!response.ok) {
-    throw new Error("Failed to load forms");
+    throw new Error(await getErrorMessage(response, "Failed to load forms"));
   }
+
   return response.json();
 }
 
@@ -103,7 +105,7 @@ export async function createForm(data: { name: string; domain: string; amount_sa
   });
 
   if (!response.ok) {
-    throw new Error("Failed to create form");
+    throw new Error(await getErrorMessage(response, "Failed to create form"));
   }
 
   return response.json();
@@ -127,7 +129,7 @@ export async function updateForm(
   });
 
   if (!response.ok) {
-    throw new Error("Failed to update form");
+    throw new Error(await getErrorMessage(response, "Failed to update form"));
   }
 
   return response.json();

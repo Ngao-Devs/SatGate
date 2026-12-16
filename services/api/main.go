@@ -7,11 +7,15 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
+	"satgate/internal/database"
+	"satgate/internal/forms"
+	"satgate/internal/invoices"
+	"satgate/internal/lightning"
+	"satgate/internal/messages"
 	"satgate/internal/middleware"
+	"satgate/internal/webhooks"
 
 	// "embed"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 
 	// "io/fs"
@@ -29,7 +33,7 @@ import (
 
 type AppState struct {
 	DB            *sql.DB
-	WebhookSecret string
+	Forms         *forms.Service
 	BlinkApiKey   string
 	BlinkWalletID string
 }
@@ -127,18 +131,36 @@ func main() {
 	defer db.Close()
 	db.SetMaxOpenConns(5)
 
-	if err := runMigrations(db); err != nil {
+	if err := database.RunMigrations(db); err != nil {
 		log.Fatalf("migration failed: %v", err)
 	}
-	if err := seedDefaultForm(db); err != nil {
+	if err := database.SeedDefaultForm(db); err != nil {
 		log.Fatalf("seed failed: %v", err)
 	}
+
+	formRepository := forms.NewRepository(db)
+	formService := forms.NewService(formRepository)
+
+	invoiceRepository := invoices.NewRepository(db)
+	invoiceService := invoices.NewService(invoiceRepository)
+	invoiceHandler := invoices.NewHandler(invoiceService)
+
+	webhookRepository := webhooks.NewRepository(db)
+	webhookService := webhooks.NewService(webhookRepository, invoiceService, webhookSecret)
+	webhookHandler := webhooks.NewHandler(webhookService)
+
 	state := &AppState{
 		DB:            db,
-		WebhookSecret: webhookSecret,
+		Forms:         formService,
 		BlinkApiKey:   getenv("BLINK_API_KEY", ""),
 		BlinkWalletID: getenv("BLINK_WALLET_ID", ""),
 	}
+
+	formHandler := forms.NewHandler(formService)
+
+	messageRepository := messages.NewRepository(db)
+	messageService := messages.NewService(messageRepository)
+	messageHandler := messages.NewHandler(messageService)
 
 	log.Printf(
 		"Blink configured: api_key=%t wallet_id=%t",
@@ -170,13 +192,16 @@ func main() {
 	protected.PUT("/forms/:id", state.updateForm)
 	protected.DELETE("/forms/:id", state.deleteForm)
 
-	protected.GET("/messages", state.listMessages)
+	protected.GET("/messages", messageHandler.List)
 
 	r.POST("/api/invoices", state.createInvoice)
-	r.GET("/api/invoices/:id", state.getInvoice)
-	r.POST("/api/invoices/:id/mock-pay", state.mockPayInvoice)
+	r.GET("/api/invoices/:id", invoiceHandler.Get)
 
-	r.POST("/api/webhooks/lightning", state.lightningWebhook)
+	if allowMockTokens {
+		r.POST("/api/invoices/:id/mock-pay", invoiceHandler.MockPay)
+	}
+
+	r.POST("/api/webhooks/lightning", webhookHandler.Handle)
 
 	// sub, err := fs.Sub(staticFiles, "dist")
 	// if err != nil {
@@ -477,7 +502,7 @@ func (s *AppState) createInvoice(c *gin.Context) {
 		s.BlinkWalletID != "",
 	)
 
-	var req CreateInvoiceRequest
+	var req invoices.CreateInvoiceRequest
 
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -491,7 +516,7 @@ func (s *AppState) createInvoice(c *gin.Context) {
 		return
 	}
 
-	form, err := s.findPublicForm(req.FormID)
+	form, err := s.Forms.GetPublic(c.Request.Context(), req.FormID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "form not found"})
 		return
@@ -602,7 +627,7 @@ func (s *AppState) createInvoice(c *gin.Context) {
 		paymentHash,
 	)
 
-	c.JSON(http.StatusOK, InvoiceResponse{
+	c.JSON(http.StatusOK, invoices.InvoiceResponse{
 		InvoiceID:      invoiceID,
 		MessageID:      messageID,
 		PaymentRequest: paymentRequest,
@@ -925,7 +950,7 @@ func (s *AppState) markInvoicePaid(invoiceID string, preimage *string) error {
 	return tx.Commit()
 }
 
-func validateMessagePayload(req CreateInvoiceRequest) error {
+func validateMessagePayload(req invoices.CreateInvoiceRequest) error {
 	if strings.TrimSpace(req.FormID) == "" {
 		return fmt.Errorf("form_id is required")
 	}
@@ -937,22 +962,6 @@ func validateMessagePayload(req CreateInvoiceRequest) error {
 	}
 	if len(strings.TrimSpace(req.Body)) < 10 {
 		return fmt.Errorf("message body must be at least 10 characters")
-	}
-	return nil
-}
-
-func verifySignature(headers http.Header, body, secret string) error {
-	sig := headers.Get("x-satgate-signature")
-	if sig == "" {
-		return fmt.Errorf("missing signature")
-	}
-
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(body))
-	expected := hex.EncodeToString(mac.Sum(nil))
-
-	if subtle.ConstantTimeCompare([]byte(expected), []byte(sig)) != 1 {
-		return fmt.Errorf("signature mismatch")
 	}
 	return nil
 }
