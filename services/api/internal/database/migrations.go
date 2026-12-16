@@ -1,4 +1,4 @@
-package main
+package database
 
 import (
 	"database/sql"
@@ -9,14 +9,14 @@ import (
 	"time"
 )
 
-//go:embed go-migrations/*.sql
-var goMigrationFiles embed.FS
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
 
-const migrationDir = "go-migrations"
+const migrationsDir = "migrations"
 
-// runMigrations applies each embedded versioned migration exactly once, in
-// filename order. Applied versions are tracked in schema_migrations.
-func runMigrations(db *sql.DB) error {
+// runVersionedMigrations applies each embedded migration in filename order and
+// records applied versions in schema_migrations so restarts are idempotent.
+func runVersionedMigrations(db *sql.DB) error {
 	if _, err := db.Exec(`
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version    TEXT PRIMARY KEY,
@@ -26,13 +26,11 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
-	// Legacy databases predate the owner_id column. The column check lives in
-	// Go because SQLite does not support ADD COLUMN IF NOT EXISTS.
 	if err := ensureFormOwnerColumn(db); err != nil {
 		return err
 	}
 
-	entries, err := goMigrationFiles.ReadDir(migrationDir)
+	entries, err := migrationFiles.ReadDir(migrationsDir)
 	if err != nil {
 		return err
 	}
@@ -56,7 +54,7 @@ func runMigrations(db *sql.DB) error {
 			continue
 		}
 
-		sqlBytes, err := goMigrationFiles.ReadFile(migrationDir + "/" + name)
+		contents, err := migrationFiles.ReadFile(migrationsDir + "/" + name)
 		if err != nil {
 			return err
 		}
@@ -66,7 +64,7 @@ func runMigrations(db *sql.DB) error {
 			return err
 		}
 
-		if _, err := tx.Exec(string(sqlBytes)); err != nil {
+		if _, err := tx.Exec(string(contents)); err != nil {
 			tx.Rollback()
 			return fmt.Errorf("migration %s: %w", name, err)
 		}
@@ -87,6 +85,7 @@ func runMigrations(db *sql.DB) error {
 	return nil
 }
 
+// SQLite cannot ADD COLUMN IF NOT EXISTS, so the legacy column check stays in Go.
 func ensureFormOwnerColumn(db *sql.DB) error {
 	var tableCount int
 	if err := db.QueryRow(

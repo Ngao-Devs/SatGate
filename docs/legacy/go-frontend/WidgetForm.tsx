@@ -27,7 +27,6 @@ export function WidgetForm({ formId }: WidgetFormProps) {
     event.preventDefault();
 
     console.log("FORM ID:", formId);
-
     console.log("submit fired");
     setError("");
     setStatus("creating");
@@ -143,7 +142,6 @@ export function WidgetForm({ formId }: WidgetFormProps) {
               className="mt-4"
               onClick={() => {
                 setInvoice(null);
-
                 setQrDataUrl("");
                 setStatus("idle");
               }}

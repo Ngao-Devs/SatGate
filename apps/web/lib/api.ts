@@ -15,28 +15,17 @@ function getAuthHeaders(): Record<string, string> {
     return {};
   }
 
-export async function createInvoice(
-  form_id: string,
-  body: string,
-  amount_sats: number,
-  sender_name = "Guest",
-  sender_email = "guest@example.com",
-) {
-  const response = await fetch(`${API_BASE_URL}/invoices`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ form_id, sender_name, sender_email, body, amount_sats }),
-  });
+  const token = localStorage.getItem("satgo_token");
 
   if (token) {
     return { Authorization: `Bearer ${token}` };
   }
 
-  const invoice = await response.json();
-  return {
-    ...invoice,
-    payment_hash: invoice.payment_hash ?? invoice.invoice_id,
-  };
+  if (process.env.NODE_ENV === "development") {
+    return { Authorization: "Bearer mock-owner-demo-user" };
+  }
+
+  return {};
 }
 
 async function getErrorMessage(response: Response, fallback: string): Promise<string> {
@@ -45,40 +34,43 @@ async function getErrorMessage(response: Response, fallback: string): Promise<st
   if (body && typeof body.error === "string") {
     return body.error;
   }
-  const invoice = await response.json();
-  return { ...invoice, paid: invoice.status === "paid" };
+
+  return fallback;
 }
 
-export async function getForm(form_id: string) {
-  const response = await fetch(`${API_BASE_URL}/forms/${form_id}`, {
-    headers: getAuthHeaders(),
+export async function createInvoice(
+  formId: string,
+  payload: CreateInvoicePayload,
+): Promise<InvoiceResponse> {
+  const response = await fetch(`${API_BASE_URL}/invoices`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      form_id: formId,
+      sender_name: payload.sender_name,
+      sender_email: payload.sender_email,
+      body: payload.body,
+    }),
   });
 
   if (!response.ok) {
-    throw new Error("Form not found");
+    throw new Error(await getErrorMessage(response, "Failed to create invoice"));
   }
 
   return response.json();
 }
 
-// Backwards-compatible alias for the legacy "site" terminology.
-export const getSite = getForm;
+export async function checkInvoice(invoiceId: string): Promise<InvoiceStatusResponse> {
+  const response = await fetch(`${API_BASE_URL}/invoices/${encodeURIComponent(invoiceId)}`);
 
-export async function getMessages(formId?: string) {
-  const response = await fetch(`${API_BASE_URL}/messages`, {
-    headers: getAuthHeaders(),
-  });
   if (!response.ok) {
-    throw new Error("Failed to load messages");
+    throw new Error(await getErrorMessage(response, "Failed to check invoice status"));
   }
-  const messages = await response.json();
-  return formId ? messages.filter((m: { form_id: string }) => m.form_id === formId) : messages;
+
+  return response.json();
 }
 
-// Backwards-compatible alias for the legacy "submission" terminology.
-export const getSubmissions = getMessages;
-
-export async function getForms() {
+export async function getForms(): Promise<SatGoForm[]> {
   const response = await fetch(`${API_BASE_URL}/forms`, {
     headers: getAuthHeaders(),
   });
@@ -90,18 +82,30 @@ export async function getForms() {
   return response.json();
 }
 
-export async function createForm(data: { name: string; domain: string; amount_sats: number }) {
+export async function getMessages(): Promise<SatGoMessage[]> {
+  const response = await fetch(`${API_BASE_URL}/messages`, {
+    headers: getAuthHeaders(),
+  });
+
+  if (!response.ok) {
+    throw new Error(await getErrorMessage(response, "Failed to load messages"));
+  }
+
+  return response.json();
+}
+
+export async function createForm(data: {
+  name: string;
+  domain: string;
+  amount_sats: number;
+}): Promise<SatGoForm> {
   const response = await fetch(`${API_BASE_URL}/forms`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       ...getAuthHeaders(),
     },
-    body: JSON.stringify({
-      name: data.name,
-      domain: data.domain,
-      amount_sats: data.amount_sats,
-    }),
+    body: JSON.stringify(data),
   });
 
   if (!response.ok) {
@@ -113,19 +117,19 @@ export async function createForm(data: { name: string; domain: string; amount_sa
 
 export async function updateForm(
   id: string,
-  data: { name: string; domain: string; amount_sats: number },
-) {
-  const response = await fetch(`${API_BASE_URL}/forms/${id}`, {
+  data: {
+    name: string;
+    domain: string;
+    amount_sats: number;
+  },
+): Promise<SatGoForm> {
+  const response = await fetch(`${API_BASE_URL}/forms/${encodeURIComponent(id)}`, {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
       ...getAuthHeaders(),
     },
-    body: JSON.stringify({
-      name: data.name,
-      domain: data.domain,
-      amount_sats: data.amount_sats,
-    }),
+    body: JSON.stringify(data),
   });
 
   if (!response.ok) {
@@ -135,33 +139,13 @@ export async function updateForm(
   return response.json();
 }
 
-export async function deleteForm(id: string) {
-  const response = await fetch(`${API_BASE_URL}/forms/${id}`, {
+export async function deleteForm(id: string): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/forms/${encodeURIComponent(id)}`, {
     method: "DELETE",
     headers: getAuthHeaders(),
   });
 
   if (!response.ok) {
-    throw new Error("Failed to delete form");
+    throw new Error(await getErrorMessage(response, "Failed to delete form"));
   }
-}
-
-// Withdrawal is not implemented by the Go backend yet; this remains on the
-// legacy backend surface until the withdrawal milestone lands.
-export async function withdrawSats(site_id: string, invoice: string) {
-  const response = await fetch(`${API_BASE_URL}/withdraw`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...getAuthHeaders(),
-    },
-    body: JSON.stringify({ site_id, invoice }),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(errorText || "Failed to process withdrawal");
-  }
-
-  return response.json();
 }

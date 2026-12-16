@@ -19,17 +19,18 @@ export type SatGoMessage = {
 };
 
 export type InvoiceResponse = {
-  invoice_id?: string;
-  message_id?: string;
-  payment_hash: string;
+  invoice_id: string;
+  message_id: string;
   payment_request: string;
-  amount_sats?: number;
-  status?: "pending" | "paid" | "failed" | "expired";
-  paid_at?: string | null;
+  payment_hash: string;
+  amount_sats: number;
+  status: string;
+  expires_at: string;
 };
 
-export type InvoiceStatus = {
-  status: "pending" | "paid" | "failed" | "expired";
-  paid: boolean;
-  paid_at?: string | null;
+export type InvoiceStatusResponse = {
+  invoice_id: string;
+  message_id: string;
+  status: string;
+  paid_at: string | null;
 };

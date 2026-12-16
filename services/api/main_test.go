@@ -88,11 +88,11 @@ func newTestAPI(t *testing.T) (*sql.DB, *gin.Engine) {
 	protected := router.Group("/api")
 	protected.Use(middleware.Auth("", true))
 
-	protected.GET("/forms", state.listForms)
-	protected.GET("/forms/:id", state.getForm)
-	protected.PUT("/forms/:id", state.updateForm)
-	protected.DELETE("/forms/:id", state.deleteForm)
-	protected.GET("/messages", state.listMessages)
+	protected.GET("/forms", formHandler.List)
+	protected.GET("/forms/:id", formHandler.Get)
+	protected.PUT("/forms/:id", formHandler.Update)
+	protected.DELETE("/forms/:id", formHandler.Delete)
+	protected.GET("/messages", messageHandler.List)
 
 	t.Cleanup(func() {
 		db.Close()
